@@ -44,6 +44,39 @@
 
 ---
 
+## 📸 Screenshots & Demo Video
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="25%">
+        <b>🔗 Direct URL & Config</b><br/><br/>
+        <img src="docs/images/downloader_config.jpg" alt="Direct URL Downloader & Configuration" width="210"/>
+      </td>
+      <td align="center" width="25%">
+        <b>🧭 Navigation & Tools</b><br/><br/>
+        <img src="docs/images/navigation_drawer.jpg" alt="Navigation Drawer" width="210"/>
+      </td>
+      <td align="center" width="25%">
+        <b>📚 Saved Offline Library</b><br/><br/>
+        <img src="docs/images/saved_library.jpg" alt="Saved Offline Library" width="210"/>
+      </td>
+      <td align="center" width="25%">
+        <b>📖 Series & Chapter List</b><br/><br/>
+        <img src="docs/images/series_details.jpg" alt="Series Details & Chapters" width="210"/>
+      </td>
+    </tr>
+  </table>
+</div>
+
+### 🎬 Full App Demo
+
+| Video | Description | Link |
+| :--- | :--- | :---: |
+| **📱 Android App Walkthrough** | Full end-to-end demo: pasting URLs, configuring PDF/Kindle slicer options, browsing your offline library, and reading downloaded chapters. | [**▶️ Watch Demo Video**](docs/videos/manhua_extractor_demo.mp4) |
+
+---
+
 ## ⚡ Specialized Extractor Engines & Architecture
 
 Universal Manhua Extractor utilizes a multi-tiered fallback architecture. Platforms are auto-detected by engine signature, CDN patterns, and DOM layout, ensuring that even unlisted or custom platforms parse seamlessly.
