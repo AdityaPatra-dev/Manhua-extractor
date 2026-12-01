@@ -73,7 +73,7 @@
 
 | Video | Description | Link |
 | :--- | :--- | :---: |
-| **📱 Android App Walkthrough** | Full end-to-end demo: pasting URLs, configuring PDF/Kindle slicer options, browsing your offline library, and reading downloaded chapters. | [**▶️ Watch Demo Video**](docs/videos/manhua_extractor_demo.mp4) |
+| **📱 Android App Walkthrough** | Full end-to-end demo: pasting URLs, configuring PDF/Kindle slicer options, browsing your offline library, and reading downloaded chapters. | [**▶️ Watch Demo Video**](https://adityapatradev.web.app/projects/manhua-extractor/demo.mp4) |
 
 ---
 
