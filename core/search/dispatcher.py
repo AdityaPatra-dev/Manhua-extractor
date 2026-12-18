@@ -46,7 +46,7 @@ TIER_1_SOURCES = [
     {"key": "mangaread", "name": "MangaRead", "type": "madara", "domain": "www.mangaread.org"},
     {"key": "mangaeffect", "name": "MangaEffect", "type": "madara", "domain": "mangaeffect.com"},
     {"key": "manhwaden", "name": "ManhwaDen", "type": "madara", "domain": "manhwaden.com"},
-    {"key": "manhwanex", "name": "ManhwaNex", "type": "madara", "domain": "manhwanex.com"},
+    {"key": "manhwanex", "name": "ManhuaNext", "type": "madara", "domain": "manhuanext.com"},
     {"key": "zinmanga", "name": "ZinManga", "type": "madara", "domain": "www.zinmanga.net"},
 
     # Curated High-Speed Aggregators
@@ -58,6 +58,7 @@ TIER_1_SOURCES = [
     {"key": "mangatown", "name": "MangaTown", "type": "mangatown"},
     {"key": "mgeko", "name": "MangaGeko", "type": "mgeko"},
     {"key": "mgread", "name": "MangaRead.io", "type": "mgread"},
+    {"key": "manganato", "name": "Manganato", "type": "manganato"},
 
     # Curated Webtoon & Manhwa Platforms
     {"key": "toongod", "name": "ToonGod", "type": "toongod", "domain": "toongod.cc"},
@@ -71,6 +72,7 @@ TIER_1_SOURCES = [
     {"key": "hentaifox", "name": "HentaiFox", "type": "hentaifox", "domain": "hentaifox.com"},
     {"key": "3hentai", "name": "3Hentai", "type": "3hentai", "domain": "3hentai.net"},
     {"key": "hentainame", "name": "hentai.name", "type": "hentainame", "domain": "hentai.name"},
+    {"key": "nhentainet", "name": "nHentai.net", "type": "nhentainet", "domain": "nhentai.net"},
 ]
 
 TIER_2_MADARA = [
@@ -170,8 +172,12 @@ class SearchDispatcher:
     async def search_mangadex(self, query: str, session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
         t0 = time.time()
         url = f"https://api.mangadex.org/manga?title={urllib.parse.quote(query)}&limit=8&includes[]=cover_art"
+        md_headers = {
+            "User-Agent": "ManhuaExtractor/1.0",
+            "Accept": "application/json",
+        }
         try:
-            async with session.get(url, headers=DEFAULT_HEADERS, timeout=aiohttp.ClientTimeout(total=self.timeout)) as resp:
+            async with session.get(url, headers=md_headers, timeout=aiohttp.ClientTimeout(total=self.timeout)) as resp:
                 if resp.status != 200:
                     return []
                 data = await resp.json()
@@ -265,46 +271,63 @@ class SearchDispatcher:
     async def search_manganato(self, query: str, session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
         t0 = time.time()
         query_slug = re.sub(r"[^a-zA-Z0-9]+", "_", query.strip().lower()).strip("_")
-        url = f"https://manganato.com/search/story/{query_slug}"
+        url = f"https://www.manganato.gg/search/story/{query_slug}"
         try:
-            async with session.get(url, headers=DEFAULT_HEADERS, timeout=aiohttp.ClientTimeout(total=self.timeout)) as resp:
-                if resp.status != 200:
-                    return []
-                html = await resp.text()
-                latency = int((time.time() - t0) * 1000)
-                soup = BeautifulSoup(html, "html.parser")
-                items = soup.select(".search-story-item, .story_item")
-                results = []
-                for it in items[:6]:
-                    title_el = it.select_one(".item-title, h3 a")
-                    if not title_el:
-                        continue
-                    title = title_el.get_text(strip=True)
-                    series_url = title_el.get("href") or ""
-                    
-                    img_el = it.select_one("img")
-                    cover_url = (img_el.get("src") or "") if img_el else ""
+            status, html = await self.fetch_html_with_clearance(url, "www.manganato.gg", session)
+            if status != 200 or not html or "just a moment" in html.lower():
+                from extractors.dispatcher import dispatcher as ext_disp
+                status, html, _ = await asyncio.to_thread(ext_disp.fetch_page, url)
+                if status != 200 or not html or "just a moment" in html.lower():
+                    status, html, _ = await asyncio.to_thread(ext_disp.fetch_page, "https://www.manganato.gg/")
+            if status != 200 or not html:
+                return []
+            latency = int((time.time() - t0) * 1000)
+            soup = BeautifulSoup(html, "html.parser")
+            items = soup.select(".search-story-item, .story_item, .list-truyen-item-wrap, .content-genres-item, .itemupdate, .slide")
+            if not items:
+                items = soup.select("h3 a[href*='/manga/']")
+            results = []
+            seen_urls = set()
+            norm_q = normalize_title(query)
+            for it in items:
+                title_el = it if it.name == "a" else it.select_one(".item-title, h3 a, a[href*='/manga/']")
+                if not title_el:
+                    continue
+                title = title_el.get_text(strip=True) or title_el.get("title", "")
+                series_url = title_el.get("href") or ""
+                if not series_url or "/chapter-" in series_url or series_url in seen_urls:
+                    continue
+                if not series_url.startswith("http"):
+                    series_url = urllib.parse.urljoin("https://www.manganato.gg", series_url)
+                if len(items) > 12 and norm_q and norm_q not in normalize_title(title):
+                    continue
+                seen_urls.add(series_url)
 
-                    ch_el = it.select_one(".item-chapter, a.chapter-name")
-                    ch_title = ch_el.get_text(strip=True) if ch_el else "Chapter 1"
-                    ch_num_match = re.search(r"chapter\s*([\d\.]+)", ch_title, re.IGNORECASE)
-                    ch_num = float(ch_num_match.group(1)) if ch_num_match else 1.0
+                img_el = it.select_one("img")
+                cover_url = (img_el.get("data-src") or img_el.get("src") or "") if img_el else ""
 
-                    results.append({
-                        "title": title,
-                        "alt_titles": [],
-                        "source_key": "manganato",
-                        "source_name": "Manganato",
-                        "source_logo": "/docs/logos/manganato.png",
-                        "series_url": series_url,
+                ch_el = it.select_one(".item-chapter, a.chapter-name, a[href*='/chapter-']")
+                ch_title = ch_el.get_text(strip=True) if ch_el else "Chapter 1"
+                ch_num_match = re.search(r"chapter\s*([\d\.]+)", ch_title, re.IGNORECASE)
+                ch_num = float(ch_num_match.group(1)) if ch_num_match else 1.0
+
+                results.append({
+                    "title": title,
+                    "alt_titles": [],
+                    "source_key": "manganato",
+                    "source_name": "Manganato",
+                    "source_logo": "/docs/logos/manganato.png",
+                    "series_url": series_url,
                     "url": series_url,
-                        "cover_url": cover_url,
-                        "latest_chapter": ch_title,
-                        "latest_chapter_num": ch_num,
-                        "quality_tag": "720p JPG",
-                        "latency_ms": latency
-                    })
-                return results
+                    "cover_url": cover_url,
+                    "latest_chapter": ch_title,
+                    "latest_chapter_num": ch_num,
+                    "quality_tag": "720p JPG",
+                    "latency_ms": latency
+                })
+                if len(results) >= 8:
+                    break
+            return results
         except Exception:
             return []
 
@@ -1858,6 +1881,42 @@ class SearchDispatcher:
         except Exception:
             return []
 
+    # --- Engine Adapter: nHentai.net v2 API ---
+    async def search_nhentainet(self, query: str, session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
+        t0 = time.time()
+        url = f"https://nhentai.net/api/v2/search?query={urllib.parse.quote(query)}"
+        headers = {"User-Agent": "ManhuaExtractor/1.0", "Accept": "application/json"}
+        try:
+            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=self.timeout)) as resp:
+                if resp.status != 200:
+                    return []
+                data = await resp.json()
+                latency = int((time.time() - t0) * 1000)
+                results = []
+                for item in data.get("result", [])[:25]:
+                    gid = item.get("id")
+                    if not gid:
+                        continue
+                    title = item.get("english_title") or item.get("japanese_title") or f"Gallery {gid}"
+                    cov = item.get("cover")
+                    cov_path = cov.get("path") if isinstance(cov, dict) else (cov if isinstance(cov, str) else "")
+                    cover_url = f"https://t.nhentai.net/{cov_path.lstrip('/')}" if cov_path else None
+                    results.append({
+                        "title": title,
+                        "source_key": "nhentainet",
+                        "source_name": "nHentai.net",
+                        "source_logo": "/docs/logos/nhentai.png",
+                        "series_url": f"https://nhentai.net/g/{gid}/",
+                        "cover_url": cover_url,
+                        "latest_chapter": "Complete Work",
+                        "latest_chapter_num": 1.0,
+                        "quality_tag": "HD",
+                        "latency_ms": latency,
+                    })
+                return results
+        except Exception:
+            return []
+
     # --- Dispatcher Worker for Single Source ---
     async def _query_single_source(self, source: Dict[str, Any], query: str, session: aiohttp.ClientSession) -> List[Dict[str, Any]]:
         async with self.semaphore:
@@ -1874,6 +1933,8 @@ class SearchDispatcher:
                 return await self.search_hentainame(query, session)
             elif stype == "nhentaicom":
                 return await self.search_nhentaicom(query, session)
+            elif stype == "nhentainet":
+                return await self.search_nhentainet(query, session)
             elif stype == "asura":
                 return await self.search_asura(query, session)
             elif stype == "roliascan":

@@ -272,10 +272,10 @@ class BaseExtractor(ABC):
             if re.search(r'chapter|navi|select|reader', f"{classes} {sel_id} {sel_name}", re.I):
                 for opt in sel.find_all("option"):
                     val = opt.get("value") or opt.get("data-redirect") or opt.get("data-url")
-                    if not val or val.lower() in ("#", "0", "", "desc", "asc", "all", "order", "sort"):
+                    if not val or val.lower() in ("#", "0", "", "desc", "asc", "all", "order", "sort", "post", "all_comment", "comments"):
                         continue
                     title = opt.get_text(strip=True)
-                    if any(bad in title.lower() for bad in ("load images", "image position", "duplicate chapter", "not translated", "wrong chapter", "other error")):
+                    if any(bad in title.lower() for bad in ("load images", "image position", "duplicate chapter", "not translated", "wrong chapter", "other error", "follow-up comments", "replies to my comments", "notify me", "leave a comment")):
                         continue
                     full_url = urljoin(url, val)
                     if full_url in seen_urls or not full_url.startswith("http"):
@@ -354,8 +354,11 @@ class BaseExtractor(ABC):
             if not href or href.startswith("#") or href.startswith("javascript:"):
                 continue
 
-            # Skip comment and reply anchor links, and pagination / reverse sort controls
-            if any(bad in href.lower() for bad in ("#respond", "replytocom", "comment-", "#comments", "/page/", "?rev=", "&rev=")):
+            # Skip comment, reply, post, feed anchor links, and pagination / reverse sort controls
+            href_lower = href.lower()
+            if any(bad in href_lower for bad in ("#respond", "replytocom", "comment-", "#comments", "/page/", "?rev=", "&rev=", "all_comment")):
+                continue
+            if re.search(r'(?:^|/)(?:post|all_comment|comments?|feed|rss)/?$', href_lower.split('?')[0].split('#')[0]):
                 continue
 
             # Skip social share links

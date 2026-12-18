@@ -24,6 +24,8 @@ class HiveScansExtractor(BaseExtractor):
             "hivescans.com", "void-scans.com", "voidscans.com"
         )):
             return True
+        if any(v in lower_url for v in ("vortexscans", "vortextoon", "vortexcomics")):
+            return False
         if "__VCOMICS_RENDER_NOW__" in html or "storage.hivetoon.com" in html:
             return True
         return False

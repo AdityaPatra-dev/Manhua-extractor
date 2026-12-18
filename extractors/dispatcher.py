@@ -19,6 +19,8 @@ from .threehentai import ThreeHentaiExtractor
 from .nhentaito import NHentaiToExtractor
 from .hentainame import HentaiNameExtractor
 from .nhentaicom import NHentaiComExtractor
+from .nhentainet import NHentaiNetExtractor
+from .dm5 import DM5Extractor
 from .hivescans import HiveScansExtractor
 from .vortexscans import VortexScansExtractor
 from .manhwa18 import Manhwa18Extractor
@@ -51,8 +53,8 @@ class ExtractorDispatcher:
             HiperdexExtractor(),
             ComicLandExtractor(),
             Manhwa18Extractor(),
-            HiveScansExtractor(),
             VortexScansExtractor(),
+            HiveScansExtractor(),
             ComicKExtractor(),
             MangaDexExtractor(),
             HitomiExtractor(),
@@ -61,10 +63,12 @@ class ExtractorDispatcher:
             NHentaiToExtractor(),
             HentaiNameExtractor(),
             NHentaiComExtractor(),
+            NHentaiNetExtractor(),
             ModernSSRExtractor(),
             MadaraExtractor(),
             MangaStreamExtractor(),
             AggregatorExtractor(),
+            DM5Extractor(),
             MangaPeakExtractor(),
             HeuristicExtractor()
         ]
@@ -326,7 +330,7 @@ class ExtractorDispatcher:
 
         # If url is a chapter reader page, attempt to fetch the parent series page to get the full catalog
         is_chapter_page = bool(re.search(r'[-_](?:chapter|ch|c)[-_/\d]|/(?:chapters?|ch|c)[-_/\d]', url, re.I))
-        if matched_engine.engine_id in ("hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom"):
+        if matched_engine.engine_id in ("hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom", "nhentainet"):
             is_chapter_page = False
         series_url = url
         if is_chapter_page:
@@ -397,7 +401,7 @@ class ExtractorDispatcher:
         ]
 
         # Fallback: guarantee at least the current chapter is returned so the user can download or browse it
-        gallery_engine_ids = {"hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom"}
+        gallery_engine_ids = {"hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom", "nhentainet"}
         is_gallery_engine = getattr(matched_engine, "engine_id", "") in gallery_engine_ids
         if not chapters and not is_gallery_engine:
             current_num = matched_engine.extract_chapter_number(url, series_info.get("title"))
