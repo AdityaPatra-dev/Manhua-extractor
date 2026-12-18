@@ -51,7 +51,8 @@ async def fetch_single_panel(
     retries: int = 3,
     staging_dir: Optional[str] = None,
     image_format: str = "JPEG",
-    webp_quality: int = 80
+    webp_quality: int = 80,
+    raw_mode: bool = False
 ) -> Tuple[int, Optional[bytes]]:
     # Check if panel was already cached in staging
     if staging_dir:
@@ -165,6 +166,20 @@ async def fetch_single_panel(
 
                 if raw_bytes:
                     def _process_and_stage():
+                        if raw_mode:
+                            opt = raw_bytes if len(raw_bytes) > 50 else None
+                            if opt and staging_dir:
+                                try:
+                                    from core.compiler import detect_image_extension
+                                    os.makedirs(staging_dir, exist_ok=True)
+                                    ext = detect_image_extension(opt)
+                                    stage_file = os.path.join(staging_dir, f"panel_{index:04d}.{ext}")
+                                    with open(stage_file, "wb") as f:
+                                        f.write(opt)
+                                except Exception:
+                                    pass
+                            return opt
+
                         opt = optimize_panel_image(
                             raw_bytes,
                             max_width=max_width,
@@ -202,7 +217,8 @@ async def download_panels_stream(
     image_format: str = "JPEG",
     webp_quality: int = 80,
     is_cancelled_callback: Optional[Callable[[], bool]] = None,
-    is_paused_callback: Optional[Callable[[], bool]] = None
+    is_paused_callback: Optional[Callable[[], bool]] = None,
+    raw_mode: bool = False
 ) -> List[bytes]:
     """
     Download a list of panel image URLs concurrently with retry logic,
@@ -248,7 +264,8 @@ async def download_panels_stream(
                     jpeg_quality=jpeg_quality,
                     staging_dir=staging_dir,
                     image_format=image_format,
-                    webp_quality=webp_quality
+                    webp_quality=webp_quality,
+                    raw_mode=raw_mode
                 ))
                 for i, url in enumerate(image_urls)
             ]
@@ -290,7 +307,8 @@ async def download_panels_stream(
                 jpeg_quality=jpeg_quality,
                 staging_dir=staging_dir,
                 image_format=image_format,
-                webp_quality=webp_quality
+                webp_quality=webp_quality,
+                raw_mode=raw_mode
             ))
             for i, url in enumerate(image_urls)
         ]

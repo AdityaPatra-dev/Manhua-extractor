@@ -59,6 +59,7 @@ from core.compiler import (
     compile_pdf,
     compile_cbz,
     save_raw_images,
+    get_output_size,
     get_chapter_page_count,
     get_chapter_page_bytes
 )
@@ -765,6 +766,14 @@ async def execute_download_job(job: Dict[str, Any]):
                 download_progress["message"] = err_detail
                 break
 
+            if len(data.get("pages", [])) == 1:
+                err_detail = f"Chapter {chapters_processed + 1} is not out yet (only 1 panel found)."
+                job["status"] = "error"
+                job["message"] = err_detail
+                download_progress["status"] = "error"
+                download_progress["message"] = err_detail
+                break
+
             if job.get("is_cancelled") or download_progress.get("is_cancelled"):
                 job["status"] = "cancelled"
                 job["message"] = "Download stopped by user."
@@ -773,8 +782,8 @@ async def execute_download_job(job: Dict[str, Any]):
                 break
 
             raw_title = req.series_title or data.get("series_title") or "Unknown Series"
-            gallery_engines = ("hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom")
-            gallery_domains = ("hitomi.la", "hentaifox.com", "3hentai.net", "nhentai.to", "hentai.name", "nhentai.com")
+            gallery_engines = ("hitomi", "hentaifox", "3hentai", "nhentaito", "hentainame", "nhentaicom", "nhentainet")
+            gallery_domains = ("hitomi.la", "hentaifox.com", "3hentai.net", "nhentai.to", "hentai.name", "nhentai.com", "nhentai.net")
             is_hitomi = (
                 (data.get("engine_id") in gallery_engines) or
                 any(d in current_url.lower() for d in gallery_domains) or
@@ -883,6 +892,7 @@ async def execute_download_job(job: Dict[str, Any]):
             download_progress["downloaded_formatted"] = "0 MB"
             download_progress["eta_formatted"] = "--"
 
+            use_raw_mode = ((req.format or "pdf").lower() == "folder" and req.max_width == 0)
             panel_bytes = await download_panels_stream(
                 image_urls=pages,
                 referer=current_url,
@@ -893,7 +903,8 @@ async def execute_download_job(job: Dict[str, Any]):
                 webp_quality=req.webp_quality,
                 progress_callback=on_progress,
                 is_cancelled_callback=lambda: job.get("is_cancelled", False) or download_progress.get("is_cancelled", False),
-                is_paused_callback=lambda: job.get("is_paused", False) or download_progress.get("is_paused", False)
+                is_paused_callback=lambda: job.get("is_paused", False) or download_progress.get("is_paused", False),
+                raw_mode=use_raw_mode
             )
 
             if job.get("is_cancelled") or download_progress.get("is_cancelled"):
@@ -921,6 +932,15 @@ async def execute_download_job(job: Dict[str, Any]):
                         panel_bytes = clean_panels
                         job["total_panels"] = len(panel_bytes)
                         download_progress["total_panels"] = len(panel_bytes)
+
+            if len(panel_bytes) <= 1:
+                cleanup_staging_dir(staging_dir)
+                err_detail = f"Chapter {chapter_num:g} is not out yet (only {len(panel_bytes)} panel downloaded)."
+                job["status"] = "error"
+                job["message"] = err_detail
+                download_progress["status"] = "error"
+                download_progress["message"] = err_detail
+                break
 
             # AI Super-Resolution Upscaling (Waifu2x / Real-ESRGAN / Lanczos)
             if req.upscale_scale > 1:
@@ -1025,7 +1045,7 @@ async def execute_download_job(job: Dict[str, Any]):
                     referer=current_url
                 )
 
-            file_size = os.path.getsize(output_file) if (output_file and os.path.exists(output_file) and os.path.isfile(output_file)) else 0
+            file_size = get_output_size(output_file)
 
             # Only mark completed and cleanup staging if output file was successfully written and non-empty
             if compile_success and file_size > 0:
@@ -1739,6 +1759,21 @@ async def download_chapter_file(chapter_id: int):
     chap = get_chapter_by_id(chapter_id)
     if not chap or not chap.get("file_path") or not os.path.exists(chap["file_path"]):
         return JSONResponse({"error": "File not found"}, status_code=404)
+    if os.path.isdir(chap["file_path"]):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        folder_name = os.path.basename(os.path.normpath(chap["file_path"])) or f"chapter_{chapter_id}"
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname in sorted(os.listdir(chap["file_path"])):
+                fpath = os.path.join(chap["file_path"], fname)
+                if os.path.isfile(fpath):
+                    zf.write(fpath, arcname=fname)
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{folder_name}.zip"'}
+        )
     filename = os.path.basename(chap["file_path"])
     media_type = "application/x-cbz" if chap["file_format"] == "cbz" else "application/pdf"
     return FileResponse(chap["file_path"], media_type=media_type, filename=filename)

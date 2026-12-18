@@ -148,6 +148,22 @@ def save_raw_images(image_bytes_list: List[bytes], folder_path: str) -> bool:
         return False
 
 
+def get_output_size(output_path: str) -> int:
+    """Return total byte size for a compiled file (PDF/CBZ) or raw images folder."""
+    if not output_path or not os.path.exists(output_path):
+        return 0
+    if os.path.isfile(output_path):
+        return os.path.getsize(output_path)
+    if os.path.isdir(output_path):
+        total = 0
+        for name in os.listdir(output_path):
+            fp = os.path.join(output_path, name)
+            if os.path.isfile(fp):
+                total += os.path.getsize(fp)
+        return total
+    return 0
+
+
 def detect_file_format(file_path: str, fallback_format: str = "cbz") -> str:
     """Detect actual file format (cbz, pdf, folder) based on path, extension, and magic header."""
     if not file_path or not os.path.exists(file_path):

@@ -370,7 +370,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const format = document.getElementById("output-format").value;
-    const maxWidth = parseInt(document.getElementById("max-width").value) || 1080;
+    const parsedMaxWidth = parseInt(document.getElementById("max-width").value, 10);
+    const maxWidth = isNaN(parsedMaxWidth) ? 1080 : parsedMaxWidth;
     const sliceEink = document.getElementById("slice-eink").checked;
     const imageFormat = document.getElementById("image-encoding") ? document.getElementById("image-encoding").value : "webp";
     const upscaleScale = document.getElementById("upscale-factor") ? parseInt(document.getElementById("upscale-factor").value, 10) : 1;
@@ -545,7 +546,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const mode = downloadModeSelect.value;
     const count = parseInt(document.getElementById("chapter-count").value) || 1;
     const format = document.getElementById("output-format").value;
-    const maxWidth = parseInt(document.getElementById("max-width").value) || 1080;
+    const parsedMaxWidth = parseInt(document.getElementById("max-width").value, 10);
+    const maxWidth = isNaN(parsedMaxWidth) ? 1080 : parsedMaxWidth;
     const sliceEink = document.getElementById("slice-eink").checked;
     const imageFormat = document.getElementById("image-encoding") ? document.getElementById("image-encoding").value : "webp";
     const upscaleScale = document.getElementById("upscale-factor") ? parseInt(document.getElementById("upscale-factor").value, 10) : 1;
@@ -2742,7 +2744,11 @@ document.addEventListener("DOMContentLoaded", () => {
         const s = data.settings;
         if (s.auto_update_enabled) document.getElementById("setting-auto-update").value = s.auto_update_enabled;
         if (s.auto_update_interval_hours) document.getElementById("setting-interval").value = s.auto_update_interval_hours;
-        if (s.preferred_format) document.getElementById("setting-preferred-format").value = s.preferred_format;
+        if (s.preferred_format) {
+          document.getElementById("setting-preferred-format").value = s.preferred_format;
+          const outFmt = document.getElementById("output-format");
+          if (outFmt) outFmt.value = s.preferred_format;
+        }
         if (s.discord_webhook_url) document.getElementById("setting-discord-webhook").value = s.discord_webhook_url;
         if (s.ntfy_topic_url) document.getElementById("setting-ntfy-topic").value = s.ntfy_topic_url;
         if (s.telegram_bot_token) document.getElementById("setting-telegram-token").value = s.telegram_bot_token;

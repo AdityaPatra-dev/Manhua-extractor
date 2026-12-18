@@ -16,7 +16,7 @@ from database.db import (
 )
 from extractors.dispatcher import dispatcher
 from core.downloader import download_panels_stream, get_staging_dir, cleanup_staging_dir
-from core.compiler import compile_pdf, compile_cbz, save_raw_images
+from core.compiler import compile_pdf, compile_cbz, save_raw_images, get_output_size
 from core.ad_filter import filter_chapter_panels
 from core.scrobbler import sync_trackers
 from core.notifier import dispatch_notification
@@ -274,6 +274,8 @@ async def check_series_updates(
             continue
 
         pages = ch_data.get("pages", [])
+        if len(pages) <= 1:
+            continue
         staging_dir = get_staging_dir(base_save_dir, series_slug, ch_num)
 
         panel_bytes = await download_panels_stream(
@@ -292,6 +294,10 @@ async def check_series_updates(
             if removed > 0:
                 panel_bytes = clean_panels
 
+        if len(panel_bytes) <= 1:
+            cleanup_staging_dir(staging_dir)
+            continue
+
         safe_slug = series_slug.replace('-', '_')
         ch_str = f"{ch_num:g}".replace('.', '_')
 
@@ -306,7 +312,7 @@ async def check_series_updates(
             save_raw_images(panel_bytes, output_file)
 
         cleanup_staging_dir(staging_dir)
-        file_size = os.path.getsize(output_file) if os.path.exists(output_file) and os.path.isfile(output_file) else 0
+        file_size = get_output_size(output_file)
 
         add_or_update_chapter(
             series_id=series_id,
