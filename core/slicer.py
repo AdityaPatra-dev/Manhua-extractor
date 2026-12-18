@@ -24,6 +24,8 @@ def find_gutter_cut_points_numpy(
     Locates natural comic gutters (horizontal bands of uniform color/whitespace)
     using row-wise standard deviation across the image width.
     """
+    if not HAS_NUMPY:
+        return find_gutter_cut_points_pillow(im_gray, target_height, variance_threshold)
     arr = np.array(im_gray)
     h, w = arr.shape
     row_std = arr.std(axis=1)
