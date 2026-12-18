@@ -7,7 +7,7 @@ from typing import Dict, Any, Optional, Tuple, List
 
 logger = logging.getLogger("app_updater")
 
-CURRENT_APP_VERSION = "1.3.1"
+CURRENT_APP_VERSION = "1.3.2"
 GITHUB_REPO = "AdityaPatra-dev/Manhua-extractor"
 CACHE_TTL = 1800  # 30 minutes
 
@@ -81,14 +81,14 @@ def get_latest_release(
         return {
             "status": "success",
             "current_version": CURRENT_APP_VERSION,
-            "latest_version": "1.3.1",
-            "tag_name": "v1.3.1",
+            "latest_version": "1.3.2",
+            "tag_name": "v1.3.2",
             "has_update": True,
-            "release_name": "Release v1.3.1 (Simulated)",
-            "release_notes": "Added dedicated Vortex Scans extractor, real-time download metrics, and lightweight architecture-specific APK downloads.",
+            "release_name": "Release v1.3.2 (Simulated)",
+            "release_notes": "Added MangaFox/MangaHere DM5 & nHentai.net extractors, fixed MangaDex/MangaRead/VortexScans/Manganato/ManhuaNext, fixed raw folder downloads, and added 1-panel teaser rejection.",
             "published_at": "",
             "html_url": f"https://github.com/{GITHUB_REPO}/releases",
-            "apk_url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/{chosen_name}",
+            "apk_url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/{chosen_name}",
             "apk_name": chosen_name,
             "apk_size": chosen_size,
             "apk_abi": selected_abi,
@@ -96,12 +96,12 @@ def get_latest_release(
             "data_savings_percent": savings_pct,
             "universal_apk_size": sim_universal_size,
             "available_variants": [
-                {"name": "app-arm64-v8a-release.apk", "abi": "arm64-v8a", "label": "ARM64 (v8a • Modern Phones)", "size": sim_arm64_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/app-arm64-v8a-release.apk"},
-                {"name": "app-armeabi-v7a-release.apk", "abi": "armeabi-v7a", "label": "ARM 32-bit (v7a • Older/Budget Phones)", "size": sim_armv7_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/app-armeabi-v7a-release.apk"},
-                {"name": "app-x86_64-release.apk", "abi": "x86_64", "label": "x86_64 (Emulators/PCs)", "size": sim_x86_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/app-x86_64-release.apk"},
-                {"name": "app-universal-release.apk", "abi": "universal", "label": "Universal (All Devices)", "size": sim_universal_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/app-universal-release.apk"},
+                {"name": "app-arm64-v8a-release.apk", "abi": "arm64-v8a", "label": "ARM64 (v8a • Modern Phones)", "size": sim_arm64_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/app-arm64-v8a-release.apk"},
+                {"name": "app-armeabi-v7a-release.apk", "abi": "armeabi-v7a", "label": "ARM 32-bit (v7a • Older/Budget Phones)", "size": sim_armv7_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/app-armeabi-v7a-release.apk"},
+                {"name": "app-x86_64-release.apk", "abi": "x86_64", "label": "x86_64 (Emulators/PCs)", "size": sim_x86_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/app-x86_64-release.apk"},
+                {"name": "app-universal-release.apk", "abi": "universal", "label": "Universal (All Devices)", "size": sim_universal_size, "url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/app-universal-release.apk"},
             ],
-            "apk_debug_url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.1/app-debug.apk",
+            "apk_debug_url": f"https://github.com/{GITHUB_REPO}/releases/download/v1.3.2/app-debug.apk",
             "checked_at": int(now),
             "simulated": True,
         }

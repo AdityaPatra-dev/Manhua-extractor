@@ -97,7 +97,7 @@ class TestUpdater(unittest.TestCase):
     def test_simulate_mode(self):
         info = get_latest_release(simulate=True, abi="arm64-v8a")
         self.assertEqual(info["status"], "success")
-        self.assertEqual(info["latest_version"], "1.3.1")
+        self.assertEqual(info["latest_version"], "1.3.2")
         self.assertTrue(info["has_update"])
         self.assertTrue(info["simulated"])
         self.assertEqual(info["apk_abi"], "arm64-v8a")
