@@ -2,6 +2,8 @@ import os
 import re
 import sqlite3
 import hashlib
+import hmac
+import secrets
 import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -209,6 +211,19 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         try:
             conn.execute("ALTER TABLE chapters ADD COLUMN downloaded_at TIMESTAMP")
         except sqlite3.OperationalError:
+            pass
+        try:
+            conn.execute("ALTER TABLE series ADD COLUMN is_private INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            conn.execute("ALTER TABLE library_folders ADD COLUMN is_private INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            conn.execute("UPDATE series SET is_private = 0 WHERE is_private IS NULL")
+            conn.execute("UPDATE library_folders SET is_private = 0 WHERE is_private IS NULL")
+        except Exception:
             pass
 
         # Deduplicate any existing duplicate series records sharing the same normalized title
@@ -857,14 +872,21 @@ def _attach_resume_info(s: Dict[str, Any], conn: sqlite3.Connection) -> None:
         s["next_expected_date"] = None
 
 
-def get_all_series(db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
+def get_all_series(db_path: str = DEFAULT_DB_PATH, private_only: Optional[bool] = False) -> List[Dict[str, Any]]:
     conn = get_connection(db_path)
-    rows = conn.execute("""
+    where_clause = ""
+    if private_only is False:
+        where_clause = "WHERE COALESCE(s.is_private, 0) = 0"
+    elif private_only is True:
+        where_clause = "WHERE COALESCE(s.is_private, 0) = 1"
+
+    rows = conn.execute(f"""
         SELECT s.*, 
                COUNT(c.id) as total_chapters,
                SUM(CASE WHEN c.status = 'completed' THEN 1 ELSE 0 END) as downloaded_chapters
         FROM series s
         LEFT JOIN chapters c ON s.id = c.series_id
+        {where_clause}
         GROUP BY s.id
         ORDER BY s.sort_order ASC, s.updated_at DESC
     """).fetchall()
@@ -1283,18 +1305,20 @@ def create_folder(
     description: Optional[str] = "",
     color: Optional[str] = None,
     series_ids: Optional[List[int]] = None,
+    is_private: int = 0,
     db_path: str = DEFAULT_DB_PATH
 ) -> int:
     """Create a new library folder, optionally initializing it with series IDs."""
     clean_name = (name or "").strip() or "New Folder"
     clean_desc = (description or "").strip()
+    priv_flag = 1 if is_private else 0
     conn = get_connection(db_path)
     try:
         with conn:
             cursor = conn.execute("""
-                INSERT INTO library_folders (name, description, color, sort_order)
-                VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM library_folders))
-            """, (clean_name, clean_desc, color or "#4f46e5"))
+                INSERT INTO library_folders (name, description, color, sort_order, is_private)
+                VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM library_folders), ?)
+            """, (clean_name, clean_desc, color or "#4f46e5", priv_flag))
             folder_id = cursor.lastrowid
 
             if series_ids:
@@ -1305,6 +1329,7 @@ def create_folder(
                         INSERT INTO folder_items (folder_id, series_id, sort_order)
                         VALUES (?, ?, ?)
                     """, (folder_id, s_id, idx))
+                    conn.execute("UPDATE series SET is_private = ? WHERE id = ?", (priv_flag, s_id))
             return folder_id
     finally:
         conn.close()
@@ -1364,12 +1389,12 @@ def delete_folder(folder_id: int, db_path: str = DEFAULT_DB_PATH) -> bool:
 
 
 def add_series_to_folder(folder_id: int, series_id: int, db_path: str = DEFAULT_DB_PATH) -> bool:
-    """Add a series into a folder (moving it from any previous folder)."""
+    """Add a series into a folder (moving it from any previous folder and matching privacy scope)."""
     conn = get_connection(db_path)
     try:
         with conn:
             # Ensure folder exists
-            f = conn.execute("SELECT id FROM library_folders WHERE id = ?", (folder_id,)).fetchone()
+            f = conn.execute("SELECT id, COALESCE(is_private, 0) as is_private FROM library_folders WHERE id = ?", (folder_id,)).fetchone()
             if not f:
                 return False
             # Remove from old folder if any
@@ -1378,6 +1403,7 @@ def add_series_to_folder(folder_id: int, series_id: int, db_path: str = DEFAULT_
                 INSERT INTO folder_items (folder_id, series_id, sort_order)
                 VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM folder_items WHERE folder_id = ?))
             """, (folder_id, series_id, folder_id))
+            conn.execute("UPDATE series SET is_private = ? WHERE id = ?", (f["is_private"], series_id))
             conn.execute("UPDATE library_folders SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (folder_id,))
             return True
     finally:
@@ -1407,13 +1433,20 @@ def remove_series_from_folder(
         conn.close()
 
 
-def get_all_folders_with_items(db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
-    """Retrieve all folders along with their member series IDs and up to 4 cover URLs for 2x2 preview."""
+def get_all_folders_with_items(db_path: str = DEFAULT_DB_PATH, private_only: Optional[bool] = False) -> List[Dict[str, Any]]:
+    """Retrieve library folders along with their member series IDs and up to 4 cover URLs for 2x2 preview."""
     conn = get_connection(db_path)
     try:
-        folders = conn.execute("""
-            SELECT id, name, description, sort_order, color, created_at, updated_at
+        where_clause = ""
+        if private_only is False:
+            where_clause = "WHERE COALESCE(is_private, 0) = 0"
+        elif private_only is True:
+            where_clause = "WHERE COALESCE(is_private, 0) = 1"
+
+        folders = conn.execute(f"""
+            SELECT id, name, description, sort_order, color, COALESCE(is_private, 0) as is_private, created_at, updated_at
             FROM library_folders
+            {where_clause}
             ORDER BY sort_order ASC, updated_at DESC
         """).fetchall()
 
@@ -1443,6 +1476,7 @@ def get_all_folders_with_items(db_path: str = DEFAULT_DB_PATH) -> List[Dict[str,
                 "description": desc,
                 "sort_order": f["sort_order"],
                 "color": f["color"],
+                "is_private": bool(f["is_private"]),
                 "created_at": f["created_at"],
                 "updated_at": f["updated_at"],
                 "item_count": len(series_ids),
@@ -1482,6 +1516,7 @@ def get_folder_by_id(folder_id: int, db_path: str = DEFAULT_DB_PATH) -> Optional
             "description": desc,
             "sort_order": f["sort_order"],
             "color": f["color"],
+            "is_private": bool(f["is_private"]) if "is_private" in f.keys() and f["is_private"] else False,
             "created_at": f["created_at"],
             "updated_at": f["updated_at"],
             "item_count": len(series_list),
@@ -1555,6 +1590,142 @@ def update_folder_items_order(
     except Exception as e:
         print(f"[DB] Error updating folder items order: {e}")
         return False
+    finally:
+        conn.close()
+
+
+# --- Private Space Password & Privacy Scope Operations ---
+
+def _hash_private_password(password: str, salt_hex: str) -> str:
+    """Derive a PBKDF2-HMAC-SHA256 digest for the Private Space password."""
+    dk = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        bytes.fromhex(salt_hex),
+        200_000,
+    )
+    return dk.hex()
+
+
+def has_private_password(db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Return True if a Private Space password has been configured."""
+    pw_hash = get_setting("private_space_password_hash", db_path=db_path)
+    pw_salt = get_setting("private_space_salt", db_path=db_path)
+    return bool(pw_hash and pw_salt)
+
+
+def set_private_password(password: str, db_path: str = DEFAULT_DB_PATH) -> None:
+    """Hash and store a new Private Space password with a fresh random salt."""
+    salt_hex = secrets.token_hex(16)
+    pw_hash = _hash_private_password(password, salt_hex)
+    set_setting("private_space_salt", salt_hex, db_path=db_path)
+    set_setting("private_space_password_hash", pw_hash, db_path=db_path)
+
+
+def verify_private_password(password: str, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Verify a candidate password against the stored Private Space hash."""
+    if not password:
+        return False
+    pw_hash = get_setting("private_space_password_hash", db_path=db_path)
+    pw_salt = get_setting("private_space_salt", db_path=db_path)
+    if not pw_hash or not pw_salt:
+        return False
+    candidate = _hash_private_password(password, pw_salt)
+    return hmac.compare_digest(candidate, pw_hash)
+
+
+def clear_private_password(db_path: str = DEFAULT_DB_PATH) -> None:
+    """Remove the configured Private Space password from settings."""
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                "DELETE FROM settings WHERE key IN ('private_space_password_hash', 'private_space_salt')"
+            )
+    finally:
+        conn.close()
+
+
+def is_series_private(series_id: int, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Check whether a series is marked private."""
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(is_private, 0) as is_private FROM series WHERE id = ?",
+            (series_id,),
+        ).fetchone()
+        return bool(row and row["is_private"])
+    finally:
+        conn.close()
+
+
+def is_chapter_private(chapter_id: int, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Check whether the parent series of a chapter is marked private."""
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT COALESCE(s.is_private, 0) as is_private
+            FROM chapters c
+            JOIN series s ON c.series_id = s.id
+            WHERE c.id = ?
+            """,
+            (chapter_id,),
+        ).fetchone()
+        return bool(row and row["is_private"])
+    finally:
+        conn.close()
+
+
+def set_series_private(series_id: int, is_private: bool, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Move an individual series into or out of Private Space, detaching from opposite-scope folders."""
+    priv_val = 1 if is_private else 0
+    opposite_val = 0 if is_private else 1
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute("UPDATE series SET is_private = ? WHERE id = ?", (priv_val, series_id))
+            if cur.rowcount == 0:
+                return False
+            conn.execute(
+                """
+                DELETE FROM folder_items
+                WHERE series_id = ?
+                  AND folder_id IN (
+                      SELECT id FROM library_folders WHERE COALESCE(is_private, 0) = ?
+                  )
+                """,
+                (series_id, opposite_val),
+            )
+            conn.execute(
+                "DELETE FROM library_folders WHERE id NOT IN (SELECT DISTINCT folder_id FROM folder_items)"
+            )
+            return True
+    finally:
+        conn.close()
+
+
+def set_folder_private(folder_id: int, is_private: bool, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Move a folder/group and all its member series into or out of Private Space."""
+    priv_val = 1 if is_private else 0
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE library_folders SET is_private = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (priv_val, folder_id),
+            )
+            if cur.rowcount == 0:
+                return False
+            conn.execute(
+                """
+                UPDATE series
+                SET is_private = ?
+                WHERE id IN (SELECT series_id FROM folder_items WHERE folder_id = ?)
+                """,
+                (priv_val, folder_id),
+            )
+            return True
     finally:
         conn.close()
 
