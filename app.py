@@ -4,6 +4,7 @@ import shutil
 import time
 import re
 import json
+import secrets
 import asyncio
 import threading
 from datetime import datetime, timezone
@@ -46,7 +47,15 @@ from database.db import (
     add_series_to_folder,
     remove_series_from_folder,
     get_all_folders_with_items,
-    get_folder_by_id
+    get_folder_by_id,
+    has_private_password,
+    set_private_password,
+    verify_private_password,
+    clear_private_password,
+    is_series_private,
+    is_chapter_private,
+    set_series_private,
+    set_folder_private
 )
 from core.search import search_dispatcher, cluster_search_results
 from extractors.dispatcher import dispatcher
@@ -246,6 +255,24 @@ class CreateFolderRequest(BaseModel):
     description: Optional[str] = ""
     color: Optional[str] = "#4f46e5"
     series_ids: Optional[List[int]] = []
+    is_private: bool = False
+
+class PrivatePasswordSetupRequest(BaseModel):
+    password: str
+
+class PrivateUnlockRequest(BaseModel):
+    password: str
+
+class PrivateChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+class PrivateDisableRequest(BaseModel):
+    password: str
+
+class PrivateWipeResetRequest(BaseModel):
+    confirm: bool = False
+    new_password: Optional[str] = None
 
 class RenameFolderRequest(BaseModel):
     name: Optional[str] = None
@@ -394,13 +421,21 @@ class RegisterSourcePayload(BaseModel):
 
 
 @app.get("/api/series/{series_id}/sources")
-async def api_get_series_sources(series_id: int):
+async def api_get_series_sources(series_id: int, request: Request):
+    if is_series_private(series_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     sources = get_series_sources(series_id)
     return {"success": True, "series_id": series_id, "sources": sources}
 
 
 @app.post("/api/series/{series_id}/sources")
-async def api_add_series_source(series_id: int, payload: RegisterSourcePayload):
+async def api_add_series_source(series_id: int, payload: RegisterSourcePayload, request: Request):
+    if is_series_private(series_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     add_or_update_series_source(
         series_id=series_id,
         source_key=payload.source_key,
@@ -1288,20 +1323,39 @@ async def list_library_folders():
     return {"success": True, "folders": folders}
 
 @app.post("/api/library/folders")
-async def create_new_folder(req: CreateFolderRequest):
-    folder_id = create_folder(name=req.name, description=req.description, color=req.color, series_ids=req.series_ids)
+async def create_new_folder(req: CreateFolderRequest, request: Request):
+    if req.is_private:
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
+    folder_id = create_folder(
+        name=req.name,
+        description=req.description,
+        color=req.color,
+        series_ids=req.series_ids,
+        is_private=1 if req.is_private else 0,
+    )
     folder = get_folder_by_id(folder_id)
     return {"success": True, "folder": folder}
 
 @app.get("/api/library/folders/{folder_id}")
-async def get_folder_details(folder_id: int):
+async def get_folder_details(folder_id: int, request: Request):
     folder = get_folder_by_id(folder_id)
     if not folder:
         return JSONResponse({"success": False, "error": "Folder not found"}, status_code=404)
+    if folder.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     return {"success": True, "folder": folder}
 
 @app.patch("/api/library/folders/{folder_id}")
-async def update_folder_name(folder_id: int, req: RenameFolderRequest):
+async def update_folder_name(folder_id: int, req: RenameFolderRequest, request: Request):
+    folder = get_folder_by_id(folder_id)
+    if folder and folder.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     from database.db import update_folder_metadata
     ok = update_folder_metadata(folder_id, name=req.name, description=req.description)
     if not ok:
@@ -1309,17 +1363,32 @@ async def update_folder_name(folder_id: int, req: RenameFolderRequest):
     return {"success": True, "message": "Folder updated"}
 
 @app.delete("/api/library/folders/{folder_id}")
-async def delete_existing_folder(folder_id: int):
+async def delete_existing_folder(folder_id: int, request: Request):
+    folder = get_folder_by_id(folder_id)
+    if folder and folder.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     ok = delete_folder(folder_id)
     return {"success": ok}
 
 @app.post("/api/library/folders/{folder_id}/items")
-async def add_item_to_folder(folder_id: int, req: AddFolderItemRequest):
+async def add_item_to_folder(folder_id: int, req: AddFolderItemRequest, request: Request):
+    folder = get_folder_by_id(folder_id)
+    if (folder and folder.get("is_private")) or is_series_private(req.series_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     ok = add_series_to_folder(folder_id, req.series_id)
     return {"success": ok}
 
 @app.delete("/api/library/folders/{folder_id}/items/{series_id}")
-async def remove_item_from_folder(folder_id: int, series_id: int):
+async def remove_item_from_folder(folder_id: int, series_id: int, request: Request):
+    folder = get_folder_by_id(folder_id)
+    if (folder and folder.get("is_private")) or is_series_private(series_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     ok = remove_series_from_folder(folder_id, series_id)
     return {"success": ok}
 
@@ -1331,16 +1400,25 @@ async def reorder_library(req: ReorderLibraryRequest):
     return {"success": ok}
 
 @app.post("/api/library/folders/{folder_id}/reorder")
-async def reorder_folder_items(folder_id: int, req: ReorderFolderItemsRequest):
+async def reorder_folder_items(folder_id: int, req: ReorderFolderItemsRequest, request: Request):
+    folder = get_folder_by_id(folder_id)
+    if folder and folder.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     from database.db import update_folder_items_order
     ok = update_folder_items_order(folder_id, req.series_ids)
     return {"success": ok}
 
 @app.get("/api/library/{series_id}")
-async def get_series_detail(series_id: int):
+async def get_series_detail(series_id: int, request: Request):
     series = get_series_by_id(series_id)
     if not series:
         return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chapters = get_chapters_for_series(series_id)
     
     safe_title = re.sub(r'[\\/*?:"<>|]', "", series.get("slug") or series.get("title") or "series")
@@ -1454,11 +1532,15 @@ async def proxy_cover_image(url: str, referer: Optional[str] = None):
     return Response(content=generate_svg_cover("No Cover"), media_type="image/svg+xml")
 
 @app.get("/api/series/{series_id}/cover")
-async def get_series_cover_endpoint(series_id: int):
+async def get_series_cover_endpoint(series_id: int, request: Request):
     """Serve series cover image with local caching, chapter panel fallback, and SVG placeholder."""
     series = get_series_by_id(series_id)
     if not series:
         return Response(content=generate_svg_cover("Not Found"), media_type="image/svg+xml")
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
 
     # 1. Existing local cover file
     if series.get("cover_path") and os.path.exists(series["cover_path"]):
@@ -1501,11 +1583,15 @@ async def get_series_cover_endpoint(series_id: int):
     return Response(content=generate_svg_cover(series["title"]), media_type="image/svg+xml")
 
 @app.post("/api/series/{series_id}/sync-search-cover")
-async def sync_search_cover_endpoint(series_id: int):
+async def sync_search_cover_endpoint(series_id: int, request: Request):
     """Force lookup the verified cover from Global Search and update series cover."""
     series = get_series_by_id(series_id)
     if not series:
         return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
 
     safe_title = re.sub(r'[\\/*?:"<>|]', "", series["title"])
     series_dir = os.path.join(DOWNLOADS_DIR, safe_title)
@@ -1527,10 +1613,14 @@ async def sync_search_cover_endpoint(series_id: int):
 
 
 @app.post("/api/library/{series_id}/open-folder")
-async def open_series_folder(series_id: int):
+async def open_series_folder(series_id: int, request: Request):
     series = get_series_by_id(series_id)
     if not series:
         return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
         
     safe_title = re.sub(r'[\\/*?:"<>|]', "", series.get("slug") or series.get("title") or "series")
     storage_dir = os.path.join(DOWNLOADS_DIR, safe_title)
@@ -1553,13 +1643,9 @@ async def open_series_folder(series_id: int):
     except Exception as e:
         return {"success": False, "error": str(e), "path": os.path.abspath(storage_dir)}
 
-@app.delete("/api/library/{series_id}")
-async def remove_series(series_id: int):
-    series = get_series_by_id(series_id)
-    if not series:
-        return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
-
-    # 1. Delete all chapter files on disk
+def _delete_series_with_files(series: Dict[str, Any]) -> bool:
+    """Delete a series' chapter files, download directory, local cover, and DB record."""
+    series_id = series["id"]
     chapters = get_chapters_for_series(series_id)
     for c in chapters:
         fpath = c.get("file_path")
@@ -1572,14 +1658,12 @@ async def remove_series(series_id: int):
             except Exception:
                 pass
 
-    # 2. Delete series folder if it exists
     safe_title = re.sub(r'[\\/*?:"<>|]', "", series.get("slug") or series.get("title") or "")
     if safe_title:
         series_dir = os.path.join(DOWNLOADS_DIR, safe_title)
         if os.path.exists(series_dir):
             shutil.rmtree(series_dir, ignore_errors=True)
 
-    # 3. Delete cover if local file
     cover_path = series.get("cover_path")
     if cover_path and os.path.exists(cover_path):
         try:
@@ -1587,11 +1671,28 @@ async def remove_series(series_id: int):
         except Exception:
             pass
 
-    ok = delete_series(series_id)
+    return delete_series(series_id)
+
+
+@app.delete("/api/library/{series_id}")
+async def remove_series(series_id: int, request: Request):
+    series = get_series_by_id(series_id)
+    if not series:
+        return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
+
+    ok = _delete_series_with_files(series)
     return {"success": ok}
 
 @app.delete("/api/chapters/{chapter_id}")
-async def remove_chapter(chapter_id: int):
+async def remove_chapter(chapter_id: int, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chapter = get_chapter_by_id(chapter_id)
     if not chapter:
         return JSONResponse({"success": False, "error": "Chapter not found"}, status_code=404)
@@ -1610,8 +1711,12 @@ async def remove_chapter(chapter_id: int):
     return {"success": ok, "chapter_id": chapter_id}
 
 @app.post("/api/library/{series_id}/check-update")
-async def check_single_manhua_update(series_id: int):
+async def check_single_manhua_update(series_id: int, request: Request):
     """Check for new chapters for a specific manhua and automatically queue them."""
+    if is_series_private(series_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     from core.updater import check_and_enqueue_series_update
     result = await check_and_enqueue_series_update(
         series_id=series_id,
@@ -1623,10 +1728,14 @@ class ToggleAutoUpdateRequest(BaseModel):
     auto_update: Optional[int] = None
 
 @app.post("/api/series/{series_id}/toggle-update")
-async def toggle_series_auto_update(series_id: int, req: Optional[ToggleAutoUpdateRequest] = None):
+async def toggle_series_auto_update(series_id: int, request: Request, req: Optional[ToggleAutoUpdateRequest] = None):
     series = get_series_by_id(series_id)
     if not series:
         return JSONResponse(status_code=404, content={"error": f"Series {series_id} not found"})
+    if series.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     from database.db import set_series_auto_update
     curr = series.get("auto_update")
     new_val = req.auto_update if (req and req.auto_update is not None) else (0 if curr in (1, None) else 1)
@@ -1637,7 +1746,11 @@ class ToggleReadStatusRequest(BaseModel):
     read_status: Optional[int] = None
 
 @app.post("/api/chapter/{chapter_id}/toggle-read")
-async def toggle_chapter_read_endpoint(chapter_id: int, req: Optional[ToggleReadStatusRequest] = None):
+async def toggle_chapter_read_endpoint(chapter_id: int, request: Request, req: Optional[ToggleReadStatusRequest] = None):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chap = get_chapter_by_id(chapter_id)
     if not chap:
         return JSONResponse(status_code=404, content={"error": f"Chapter {chapter_id} not found"})
@@ -1667,11 +1780,17 @@ async def trigger_library_update(background_tasks: BackgroundTasks):
 
 @app.get("/api/settings")
 async def get_app_settings():
-    return {"success": True, "settings": get_all_settings()}
+    raw = get_all_settings()
+    raw.pop("private_space_password_hash", None)
+    raw.pop("private_space_salt", None)
+    return {"success": True, "settings": raw}
 
 @app.post("/api/settings")
 async def save_app_settings(settings: Dict[str, Any]):
+    protected_keys = {"private_space_password_hash", "private_space_salt"}
     for k, v in settings.items():
+        if k in protected_keys:
+            continue
         set_setting(k, str(v))
     return {"success": True}
 
@@ -1685,7 +1804,11 @@ async def test_notification_channel(data: Dict[str, str]):
 # --- In-App Web Reader Endpoints ---
 
 @app.get("/api/chapter/{chapter_id}/pages")
-async def get_chapter_pages_info(chapter_id: int):
+async def get_chapter_pages_info(chapter_id: int, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chap = get_chapter_by_id(chapter_id)
     if not chap or not chap.get("file_path") or not os.path.exists(chap["file_path"]):
         return JSONResponse({"success": False, "error": "Chapter file not found on disk."}, status_code=404)
@@ -1720,7 +1843,11 @@ async def get_chapter_pages_info(chapter_id: int):
     }
 
 @app.get("/api/chapter/{chapter_id}/page/{page_index}")
-def serve_chapter_page(chapter_id: int, page_index: int):
+def serve_chapter_page(chapter_id: int, page_index: int, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chap = get_chapter_by_id(chapter_id)
     if not chap or not chap.get("file_path"):
         return JSONResponse({"error": "Chapter not found"}, status_code=404)
@@ -1735,7 +1862,11 @@ def serve_chapter_page(chapter_id: int, page_index: int):
 
 
 @app.post("/api/chapter/{chapter_id}/progress")
-async def update_reading_state(chapter_id: int, req: ProgressUpdateRequest):
+async def update_reading_state(chapter_id: int, req: ProgressUpdateRequest, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     update_reading_progress(chapter_id, req.read_status, req.last_read_page)
     # If reading or completed, sync progress to configured trackers
     if req.read_status >= 1:
@@ -1755,7 +1886,11 @@ async def update_reading_state(chapter_id: int, req: ProgressUpdateRequest):
     return {"success": True}
 
 @app.get("/api/download/file/{chapter_id}")
-async def download_chapter_file(chapter_id: int):
+async def download_chapter_file(chapter_id: int, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chap = get_chapter_by_id(chapter_id)
     if not chap or not chap.get("file_path") or not os.path.exists(chap["file_path"]):
         return JSONResponse({"error": "File not found"}, status_code=404)
@@ -1813,7 +1948,7 @@ async def opds_root_catalog(request: Request):
 async def opds_series_feed(series_id: int, request: Request):
     base_url = str(request.base_url).rstrip('/')
     series = get_series_by_id(series_id)
-    if not series:
+    if not series or series.get("is_private"):
         return JSONResponse({"error": "Series not found"}, status_code=404)
 
     chapters = get_chapters_for_series(series_id)
@@ -1906,7 +2041,11 @@ async def verify_mal(req: VerifyTrackerRequest):
     return res
 
 @app.post("/api/tracker/sync/{chapter_id}")
-async def manual_sync_chapter(chapter_id: int):
+async def manual_sync_chapter(chapter_id: int, request: Request):
+    if is_chapter_private(chapter_id):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     chap = get_chapter_by_id(chapter_id)
     if not chap:
         return JSONResponse({"success": False, "error": "Chapter not found"}, status_code=404)
@@ -1969,10 +2108,14 @@ async def test_flaresolverr_conn(data: Dict[str, str]):
 
 
 @app.post("/api/series/{series_id}/refresh-metadata")
-async def refresh_series_meta(series_id: int):
+async def refresh_series_meta(series_id: int, request: Request):
     s = get_series_by_id(series_id)
     if not s:
         return JSONResponse({"success": False, "error": "Series not found"}, status_code=404)
+    if s.get("is_private"):
+        denied = _require_private_unlock(request)
+        if denied:
+            return denied
     from core.metadata import fetch_rich_metadata
     meta = fetch_rich_metadata(s["title"])
     if meta:
@@ -2432,6 +2575,303 @@ async def open_backup_folder():
             return {"success": True, "path": BACKUPS_DIR, "message": "Opened folder"}
     except Exception as e:
         return {"success": False, "error": str(e), "path": BACKUPS_DIR}
+
+
+# --- Private Space Session & Endpoints ---
+
+_PRIVATE_COOKIE_NAME = "manhua_private_token"
+_private_sessions: Dict[str, float] = {}
+_private_auth_failures: Dict[str, Any] = {"count": 0, "locked_until": 0.0}
+
+
+def _get_auto_lock_seconds() -> int:
+    try:
+        mins = int(get_setting("private_space_auto_lock_minutes", "15") or "15")
+        return max(0, mins) * 60
+    except Exception:
+        return 15 * 60
+
+
+def _create_private_session() -> str:
+    token = secrets.token_urlsafe(32)
+    timeout = _get_auto_lock_seconds()
+    _private_sessions[token] = (time.time() + timeout) if timeout > 0 else 0.0
+    return token
+
+
+def _is_private_unlocked(request: Request) -> bool:
+    token = request.cookies.get(_PRIVATE_COOKIE_NAME) or request.headers.get("X-Private-Token")
+    if not token or token not in _private_sessions:
+        return False
+    exp = _private_sessions[token]
+    now = time.time()
+    if exp > 0.0 and now >= exp:
+        _private_sessions.pop(token, None)
+        return False
+    timeout = _get_auto_lock_seconds()
+    _private_sessions[token] = (now + timeout) if timeout > 0 else 0.0
+    return True
+
+
+def _require_private_unlock(request: Request) -> Optional[JSONResponse]:
+    if _is_private_unlocked(request):
+        return None
+    return JSONResponse(
+        {"success": False, "error": "Private Space is locked.", "locked": True},
+        status_code=403,
+    )
+
+
+@app.get("/api/private-space/status")
+async def private_space_status(request: Request):
+    configured = has_private_password()
+    unlocked = _is_private_unlocked(request) if configured else False
+    try:
+        auto_lock_minutes = int(get_setting("private_space_auto_lock_minutes", "15") or "15")
+    except Exception:
+        auto_lock_minutes = 15
+    data: Dict[str, Any] = {
+        "success": True,
+        "configured": configured,
+        "unlocked": unlocked,
+        "auto_lock_minutes": auto_lock_minutes,
+    }
+    if unlocked:
+        priv_series = get_all_series(private_only=True)
+        priv_folders = get_all_folders_with_items(private_only=True)
+        data["series_count"] = len(priv_series)
+        data["folders_count"] = len(priv_folders)
+    return data
+
+
+def _validate_numeric_pin(pin: str) -> Optional[str]:
+    """Validate that a Private Space PIN is numeric-only and at least 4 digits."""
+    if not pin or not pin.isdigit():
+        return "Password must contain numbers only (0-9)."
+    if len(pin) < 4:
+        return "Password must be at least 4 digits long."
+    return None
+
+
+@app.post("/api/private-space/setup")
+async def private_space_setup(req: PrivatePasswordSetupRequest, response: Response):
+    if has_private_password():
+        return JSONResponse(
+            {"success": False, "error": "Private Space password is already configured."},
+            status_code=400,
+        )
+    pw = (req.password or "").strip()
+    err = _validate_numeric_pin(pw)
+    if err:
+        return JSONResponse({"success": False, "error": err}, status_code=400)
+    set_private_password(pw)
+    token = _create_private_session()
+    response.set_cookie(
+        key=_PRIVATE_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"success": True, "unlocked": True, "token": token}
+
+
+@app.post("/api/private-space/unlock")
+async def private_space_unlock(req: PrivateUnlockRequest, response: Response):
+    if not has_private_password():
+        return JSONResponse(
+            {"success": False, "error": "Private Space password is not set yet."},
+            status_code=400,
+        )
+    now = time.time()
+    if _private_auth_failures["locked_until"] > now:
+        wait_sec = int(_private_auth_failures["locked_until"] - now) + 1
+        return JSONResponse(
+            {"success": False, "error": f"Too many failed attempts. Try again in {wait_sec}s."},
+            status_code=429,
+        )
+    if not verify_private_password((req.password or "").strip()):
+        _private_auth_failures["count"] += 1
+        if _private_auth_failures["count"] >= 5:
+            _private_auth_failures["locked_until"] = now + 10.0
+            _private_auth_failures["count"] = 0
+        return JSONResponse({"success": False, "error": "Incorrect password."}, status_code=401)
+
+    _private_auth_failures["count"] = 0
+    _private_auth_failures["locked_until"] = 0.0
+    token = _create_private_session()
+    response.set_cookie(
+        key=_PRIVATE_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"success": True, "unlocked": True, "token": token}
+
+
+@app.post("/api/private-space/lock")
+async def private_space_lock(request: Request, response: Response):
+    token = request.cookies.get(_PRIVATE_COOKIE_NAME) or request.headers.get("X-Private-Token")
+    if token:
+        _private_sessions.pop(token, None)
+    response.delete_cookie(key=_PRIVATE_COOKIE_NAME, path="/")
+    return {"success": True, "unlocked": False}
+
+
+@app.post("/api/private-space/change-password")
+async def private_space_change_password(req: PrivateChangePasswordRequest, request: Request):
+    if not has_private_password():
+        return JSONResponse({"success": False, "error": "Private Space is not configured."}, status_code=400)
+    if not verify_private_password((req.current_password or "").strip()):
+        return JSONResponse({"success": False, "error": "Current password is incorrect."}, status_code=401)
+    new_pw = (req.new_password or "").strip()
+    err = _validate_numeric_pin(new_pw)
+    if err:
+        return JSONResponse({"success": False, "error": err}, status_code=400)
+    set_private_password(new_pw)
+    return {"success": True, "message": "Private Space password updated."}
+
+
+@app.post("/api/private-space/reset-wipe")
+async def private_space_reset_wipe(req: PrivateWipeResetRequest, response: Response):
+    """Wipe all Private Space series, files, and folders, and reset or clear the PIN."""
+    if not req.confirm:
+        return JSONResponse(
+            {"success": False, "error": "Confirmation required to wipe Private Space contents."},
+            status_code=400,
+        )
+
+    new_pw = (req.new_password or "").strip() if req.new_password is not None else ""
+    if new_pw:
+        err = _validate_numeric_pin(new_pw)
+        if err:
+            return JSONResponse({"success": False, "error": err}, status_code=400)
+
+    deleted_series = 0
+    for s in get_all_series(private_only=True):
+        if _delete_series_with_files(s):
+            deleted_series += 1
+
+    for f in get_all_folders_with_items(private_only=True):
+        delete_folder(f["id"])
+
+    _private_sessions.clear()
+    _private_auth_failures["count"] = 0
+    _private_auth_failures["locked_until"] = 0.0
+
+    if new_pw:
+        set_private_password(new_pw)
+        token = _create_private_session()
+        response.set_cookie(
+            key=_PRIVATE_COOKIE_NAME,
+            value=token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return {
+            "success": True,
+            "unlocked": True,
+            "deleted_series": deleted_series,
+            "message": "Private Space wiped and new PIN set.",
+        }
+
+    clear_private_password()
+    response.delete_cookie(key=_PRIVATE_COOKIE_NAME, path="/")
+    return {
+        "success": True,
+        "unlocked": False,
+        "deleted_series": deleted_series,
+        "message": "Private Space wiped and password reset.",
+    }
+
+
+@app.post("/api/private-space/disable")
+async def private_space_disable(req: PrivateDisableRequest, response: Response):
+    if not has_private_password():
+        return JSONResponse({"success": False, "error": "Private Space is not configured."}, status_code=400)
+    if not verify_private_password((req.password or "").strip()):
+        return JSONResponse({"success": False, "error": "Incorrect password."}, status_code=401)
+
+    # Restore all private folders and series to the main library so nothing is orphaned
+    for f in get_all_folders_with_items(private_only=True):
+        set_folder_private(f["id"], False)
+    for s in get_all_series(private_only=True):
+        set_series_private(s["id"], False)
+
+    clear_private_password()
+    _private_sessions.clear()
+    response.delete_cookie(key=_PRIVATE_COOKIE_NAME, path="/")
+    return {"success": True, "message": "Private Space disabled and all items moved to Main Library."}
+
+
+@app.get("/api/private-space/library")
+async def list_private_library(request: Request):
+    denied = _require_private_unlock(request)
+    if denied:
+        return denied
+    series_list = get_all_series(private_only=True)
+    folders = get_all_folders_with_items(private_only=True)
+
+    folder_map = {}
+    for f in folders:
+        for s_id in f.get("series_ids", []):
+            folder_map[s_id] = {"folder_id": f["id"], "folder_name": f["name"]}
+
+    for s in series_list:
+        if s["id"] in folder_map:
+            s["folder_id"] = folder_map[s["id"]]["folder_id"]
+            s["folder_name"] = folder_map[s["id"]]["folder_name"]
+        else:
+            s["folder_id"] = None
+            s["folder_name"] = None
+
+    return {"success": True, "series": series_list, "folders": folders}
+
+
+@app.post("/api/private-space/series/{series_id}")
+async def move_series_to_private(series_id: int, request: Request):
+    denied = _require_private_unlock(request)
+    if denied:
+        return denied
+    ok = set_series_private(series_id, True)
+    if not ok:
+        return JSONResponse({"success": False, "error": "Series not found."}, status_code=404)
+    return {"success": True}
+
+
+@app.delete("/api/private-space/series/{series_id}")
+async def remove_series_from_private(series_id: int, request: Request):
+    denied = _require_private_unlock(request)
+    if denied:
+        return denied
+    ok = set_series_private(series_id, False)
+    if not ok:
+        return JSONResponse({"success": False, "error": "Series not found."}, status_code=404)
+    return {"success": True}
+
+
+@app.post("/api/private-space/folders/{folder_id}")
+async def move_folder_to_private(folder_id: int, request: Request):
+    denied = _require_private_unlock(request)
+    if denied:
+        return denied
+    ok = set_folder_private(folder_id, True)
+    if not ok:
+        return JSONResponse({"success": False, "error": "Folder not found."}, status_code=404)
+    return {"success": True}
+
+
+@app.delete("/api/private-space/folders/{folder_id}")
+async def remove_folder_from_private(folder_id: int, request: Request):
+    denied = _require_private_unlock(request)
+    if denied:
+        return denied
+    ok = set_folder_private(folder_id, False)
+    if not ok:
+        return JSONResponse({"success": False, "error": "Folder not found."}, status_code=404)
+    return {"success": True}
 
 
 
