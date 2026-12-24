@@ -61,6 +61,10 @@
           <span class="drawer-item-label">My Library</span>
           <span id="drawer-library-count" class="drawer-badge">0</span>
         </button>
+        <button id="drawer-private-space" class="drawer-item">
+          <span class="drawer-item-icon">🔒</span>
+          <span class="drawer-item-label">Private Space</span>
+        </button>
         <button class="drawer-item" data-tab="tab-queue">
           <span class="drawer-item-icon">📥</span>
           <span class="drawer-item-label">Download Queue</span>
@@ -388,9 +392,13 @@
         <span id="library-pull-text">Pull down to reload</span>
       </div>
       <div class="library-header">
-        <h2>Your Saved Library</h2>
-        <div class="library-header-actions" style="display: flex; gap: 0.5rem; align-items: center;">
+        <h2 id="library-view-title">Your Saved Library</h2>
+        <div class="library-header-actions" style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
           <input type="text" id="library-search" placeholder="Search series..." class="search-input">
+          <button id="btn-private-space" class="btn btn-secondary" title="Open password-protected Private Space">🔒 Private Space</button>
+          <button id="btn-private-new-group" class="btn btn-secondary hidden" title="Create a new group inside Private Space">📁+ New Group</button>
+          <button id="btn-private-lock" class="btn btn-secondary hidden" title="Lock Private Space and return to Library">🔐 Lock</button>
+          <button id="btn-private-back" class="btn btn-secondary hidden" title="Return to Main Library">← Main Library</button>
           <button id="btn-update-library" class="btn btn-secondary">🔄 Check Updates</button>
         </div>
       </div>
@@ -488,6 +496,36 @@
               <option value="folder">Raw Images Folder (Uncompiled)</option>
             </select>
           </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🔒 Private Space Security</h2>
+        <p class="card-desc">Protect sensitive manga and manhua (individual titles or groups) behind a password. Private items are hidden from the main Library, search, and OPDS catalog.</p>
+
+        <div class="options-grid">
+          <div class="option-field">
+            <label for="setting-private-auto-lock">Auto-Lock Timeout</label>
+            <select id="setting-private-auto-lock">
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+              <option value="0">Never (until manual lock / restart)</option>
+            </select>
+          </div>
+          <div class="option-field">
+            <label for="setting-private-auto-update">Private Space Auto-Updates</label>
+            <select id="setting-private-auto-update">
+              <option value="false">Manual only (Recommended)</option>
+              <option value="true">Silent background updates (no public alerts)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin-top: 0.5rem;">
+          <span id="private-settings-status-badge" class="preview-badge" style="font-size: 0.78rem;">Checking...</span>
+          <button id="btn-private-manage-password" class="btn btn-secondary">🔑 Set Password</button>
+          <button id="btn-private-disable" class="btn btn-secondary hidden" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.4);">🔓 Disable Private Space</button>
         </div>
       </div>
 
@@ -745,7 +783,8 @@
           <input type="text" id="folder-modal-note" class="folder-note-input" placeholder="Add a note or description for this group..." style="width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 0.85rem; padding: 6px 10px; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border); border-radius: 6px; color: var(--text-main);">
         </div>
         <div class="folder-header-actions">
-          <button id="folder-btn-dissolve" class="btn btn-secondary btn-sm" title="Dissolve folder (returns all series to main library without deleting files)">Unbundle</button>
+          <button id="folder-btn-private" class="btn btn-secondary btn-sm" title="Move group to or from Private Space">🔒 Private</button>
+          <button id="folder-btn-dissolve" class="btn btn-secondary btn-sm" title="Dissolve folder (returns all series to library without deleting files)">Unbundle</button>
           <button id="folder-modal-close" class="btn-close">&times;</button>
         </div>
       </div>
@@ -756,6 +795,48 @@
         </div>
         <div id="folder-series-grid" class="library-grid folder-inner-grid">
           <!-- Member series cards rendered here -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Private Space Auth / Password Modal -->
+  <div id="private-auth-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: 400px;">
+      <div class="modal-header">
+        <h3 id="private-auth-title">🔒 Unlock Private Space</h3>
+        <button id="private-auth-close" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body" style="padding: 1rem 0;">
+        <p id="private-auth-desc" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.85rem;">Enter your Private Space password to access hidden manga and groups.</p>
+        <div id="private-auth-current-wrap" class="hidden" style="margin-bottom: 0.75rem;">
+          <label for="private-auth-current" style="font-size: 0.82rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Current PIN:</label>
+          <input type="password" inputmode="numeric" pattern="[0-9]*" id="private-auth-current" class="search-input" placeholder="Enter current numeric PIN" style="width: 100%; box-sizing: border-box;">
+        </div>
+        <div id="private-auth-wipe-warning" class="hidden" style="margin-bottom: 0.85rem; padding: 0.75rem; border-radius: 8px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); font-size: 0.82rem; color: #fca5a5;">
+          <div style="font-weight: 600; color: #f87171; margin-bottom: 4px;">⚠️ Permanent Vault Wipe</div>
+          <p style="margin: 0 0 8px 0;">If you forgot your PIN, resetting Private Space will <strong>permanently delete all manga, chapters, downloaded files, and groups inside Private Space</strong>. Your Main Library will not be affected.</p>
+          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main);">
+            <input type="checkbox" id="private-auth-wipe-confirm">
+            <span>Delete all content within Private Space and reset PIN</span>
+          </label>
+        </div>
+        <div style="margin-bottom: 0.75rem;">
+          <label id="private-auth-pw-label" for="private-auth-password" style="font-size: 0.82rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Numeric PIN:</label>
+          <input type="password" inputmode="numeric" pattern="[0-9]*" id="private-auth-password" class="search-input" placeholder="Numbers only (min 4 digits)" style="width: 100%; box-sizing: border-box;">
+        </div>
+        <div id="private-auth-confirm-wrap" class="hidden" style="margin-bottom: 0.75rem;">
+          <label for="private-auth-confirm" style="font-size: 0.82rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Confirm Numeric PIN:</label>
+          <input type="password" inputmode="numeric" pattern="[0-9]*" id="private-auth-confirm" class="search-input" placeholder="Re-enter numeric PIN" style="width: 100%; box-sizing: border-box;">
+        </div>
+        <div id="private-auth-unlock-links" class="hidden" style="display: flex; justify-content: space-between; gap: 8px; margin-bottom: 0.75rem; font-size: 0.8rem;">
+          <button type="button" id="private-auth-change-link" style="background: none; border: none; color: var(--primary); cursor: pointer; padding: 0; text-decoration: underline;">Change PIN</button>
+          <button type="button" id="private-auth-forgot-btn" style="background: none; border: none; color: #f87171; cursor: pointer; padding: 0; text-decoration: underline;">I don't know password?</button>
+        </div>
+        <p id="private-auth-error" class="hidden" style="color: #ef4444; font-size: 0.82rem; margin: 0 0 0.75rem 0;"></p>
+        <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+          <button id="private-auth-cancel" class="btn btn-secondary">Cancel</button>
+          <button id="private-auth-submit" class="btn btn-primary">Unlock</button>
         </div>
       </div>
     </div>
@@ -796,6 +877,7 @@
               <span id="modal-engine-badge" class="preview-badge">Engine</span>
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                 <button id="modal-btn-group" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; display: flex; align-items: center; gap: 4px;" title="Move or assign this series to a group">📁 <span id="modal-group-label">Group</span></button>
+                <button id="modal-btn-private" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; display: flex; align-items: center; gap: 4px;" title="Move series to or from Private Space">🔒 <span id="modal-private-label">Move to Private</span></button>
                 <button id="modal-btn-autoupdate" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; display: flex; align-items: center; gap: 4px;" title="Toggle automatic periodic update checks for this series">🔔 <span id="modal-autoupdate-label">Auto-Update: On</span></button>
                 <button id="modal-btn-check-update" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; display: flex; align-items: center; gap: 4px;" title="Check for latest chapters"><span class="update-icon">🔄</span> Check Updates</button>
                 <button id="modal-btn-delete-series" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; color: #ef4444; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1); cursor: pointer;" title="Delete this series and downloaded files">🗑️ Delete Manhua</button>

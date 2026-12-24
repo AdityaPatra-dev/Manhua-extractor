@@ -61,6 +61,9 @@ document.addEventListener("DOMContentLoaded", () => {
   navTabs.forEach((tab) => {
     tab.addEventListener("click", () => {
       const targetId = tab.getAttribute("data-tab");
+      if (targetId === "tab-library" && typeof isPrivateSpaceActive !== "undefined" && isPrivateSpaceActive) {
+        isPrivateSpaceActive = false;
+      }
       switchTab(targetId);
     });
   });
@@ -737,6 +740,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let libraryDataCache = [];
   let libraryFoldersCache = [];
   let currentSearchQuery = "";
+  let isPrivateSpaceActive = false;
+  let privateSpaceUnlocked = false;
+  let privateSpaceConfigured = false;
+  let pendingPrivateAuthAction = null;
+  let privateAuthMode = "unlock"; // "setup" | "unlock" | "change" | "disable"
 
   // Drag and drop state
   let dragActive = false;
@@ -1138,6 +1146,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const countEl = document.getElementById("folder-modal-count");
       if (countEl) countEl.textContent = `${f.item_count} Items`;
+
+      const folderBtnPrivate = document.getElementById("folder-btn-private");
+      if (folderBtnPrivate) {
+        folderBtnPrivate.textContent = f.is_private ? "🔓 Move to Library" : "🔒 Move to Private";
+        folderBtnPrivate.dataset.isPrivate = f.is_private ? "1" : "0";
+      }
+      const ejectText = document.querySelector("#folder-eject-dropzone .eject-text");
+      if (ejectText) {
+        ejectText.textContent = f.is_private
+          ? "Drag card here to move out to Private Space"
+          : "Drag card here to move out to Main Library";
+      }
 
       const grid = document.getElementById("folder-series-grid");
       if (grid) {
@@ -1634,23 +1654,190 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function updatePrivateSpaceToolbar() {
+    const titleEl = document.getElementById("library-view-title");
+    const btnOpen = document.getElementById("btn-private-space");
+    const btnNewGroup = document.getElementById("btn-private-new-group");
+    const btnLock = document.getElementById("btn-private-lock");
+    const btnBack = document.getElementById("btn-private-back");
+
+    if (isPrivateSpaceActive) {
+      if (titleEl) titleEl.textContent = "🔒 Private Space";
+      btnOpen?.classList.add("hidden");
+      btnNewGroup?.classList.remove("hidden");
+      btnLock?.classList.remove("hidden");
+      btnBack?.classList.remove("hidden");
+    } else {
+      if (titleEl) titleEl.textContent = "Your Saved Library";
+      btnOpen?.classList.remove("hidden");
+      btnNewGroup?.classList.add("hidden");
+      btnLock?.classList.add("hidden");
+      btnBack?.classList.add("hidden");
+    }
+  }
+
+  async function refreshPrivateSpaceStatus() {
+    try {
+      const res = await fetch("/api/private-space/status");
+      const data = await res.json();
+      if (data.success) {
+        privateSpaceConfigured = !!data.configured;
+        privateSpaceUnlocked = !!data.unlocked;
+        if (isPrivateSpaceActive && !privateSpaceUnlocked) {
+          isPrivateSpaceActive = false;
+          updatePrivateSpaceToolbar();
+        }
+      }
+      return data;
+    } catch (e) {
+      return { success: false, configured: false, unlocked: false };
+    }
+  }
+
+  function openPrivateAuthModal(mode = "unlock", onSuccess = null) {
+    privateAuthMode = mode;
+    pendingPrivateAuthAction = onSuccess;
+    const modal = document.getElementById("private-auth-modal");
+    const title = document.getElementById("private-auth-title");
+    const desc = document.getElementById("private-auth-desc");
+    const curWrap = document.getElementById("private-auth-current-wrap");
+    const curInput = document.getElementById("private-auth-current");
+    const pwLabel = document.getElementById("private-auth-pw-label");
+    const pwInput = document.getElementById("private-auth-password");
+    const confWrap = document.getElementById("private-auth-confirm-wrap");
+    const confInput = document.getElementById("private-auth-confirm");
+    const wipeWarn = document.getElementById("private-auth-wipe-warning");
+    const wipeCheck = document.getElementById("private-auth-wipe-confirm");
+    const unlockLinks = document.getElementById("private-auth-unlock-links");
+    const errEl = document.getElementById("private-auth-error");
+    const submitBtn = document.getElementById("private-auth-submit");
+    if (!modal) return;
+
+    if (curInput) curInput.value = "";
+    if (pwInput) pwInput.value = "";
+    if (confInput) confInput.value = "";
+    if (wipeCheck) wipeCheck.checked = false;
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+    wipeWarn?.classList.add("hidden");
+    unlockLinks?.classList.add("hidden");
+
+    if (mode === "setup") {
+      title.textContent = "🔑 Set Private Space PIN";
+      desc.textContent = "Create a numeric PIN (numbers only, at least 4 digits) to protect your Private Space.";
+      curWrap.classList.add("hidden");
+      pwLabel.textContent = "New Numeric PIN:";
+      confWrap.classList.remove("hidden");
+      submitBtn.textContent = "Set PIN & Unlock";
+    } else if (mode === "change") {
+      title.textContent = "🔑 Change Private Space PIN";
+      desc.textContent = "Enter your current PIN and choose a new numeric PIN.";
+      curWrap.classList.remove("hidden");
+      pwLabel.textContent = "New Numeric PIN:";
+      confWrap.classList.remove("hidden");
+      submitBtn.textContent = "Update PIN";
+    } else if (mode === "wipe_reset") {
+      title.textContent = "🗑️ Reset Vault & PIN";
+      desc.textContent = "Confirm vault deletion and set a new numeric PIN (or leave blank to clear PIN).";
+      curWrap.classList.add("hidden");
+      wipeWarn?.classList.remove("hidden");
+      pwLabel.textContent = "New Numeric PIN (Optional):";
+      confWrap.classList.remove("hidden");
+      submitBtn.textContent = "Delete Vault & Reset";
+    } else if (mode === "disable") {
+      title.textContent = "🔓 Disable Private Space";
+      desc.textContent = "Enter your PIN to disable Private Space and move all private items back to your Main Library.";
+      curWrap.classList.add("hidden");
+      pwLabel.textContent = "Current PIN:";
+      confWrap.classList.add("hidden");
+      submitBtn.textContent = "Disable Private Space";
+    } else {
+      title.textContent = "🔒 Unlock Private Space";
+      desc.textContent = "Enter your numeric PIN to access hidden manga and groups.";
+      curWrap.classList.add("hidden");
+      pwLabel.textContent = "Numeric PIN:";
+      confWrap.classList.add("hidden");
+      unlockLinks?.classList.remove("hidden");
+      submitBtn.textContent = "Unlock";
+    }
+
+    modal.classList.remove("hidden");
+    setTimeout(() => (mode === "change" ? curInput : pwInput)?.focus(), 50);
+  }
+
+  async function ensurePrivateUnlocked(callback) {
+    const status = await refreshPrivateSpaceStatus();
+    if (!status.configured) {
+      openPrivateAuthModal("setup", callback);
+      return;
+    }
+    if (!status.unlocked) {
+      openPrivateAuthModal("unlock", callback);
+      return;
+    }
+    if (callback) await callback();
+  }
+
+  async function enterPrivateSpace() {
+    await ensurePrivateUnlocked(async () => {
+      isPrivateSpaceActive = true;
+      updatePrivateSpaceToolbar();
+      switchTab("tab-library");
+    });
+  }
+
+  async function lockPrivateSpace() {
+    try {
+      await fetch("/api/private-space/lock", { method: "POST" });
+    } catch (e) {}
+    privateSpaceUnlocked = false;
+    isPrivateSpaceActive = false;
+    libraryDataCache = [];
+    libraryFoldersCache = [];
+    document.getElementById("series-modal")?.classList.add("hidden");
+    document.getElementById("folder-modal")?.classList.add("hidden");
+    activeOpenedFolderId = null;
+    updatePrivateSpaceToolbar();
+    showToast("Private Space locked", "info");
+    await loadLibrary();
+  }
+
   async function loadLibrary() {
     endAndCleanupDrag();
+    updatePrivateSpaceToolbar();
     const grid = document.getElementById("library-grid");
     try {
-      const res = await fetch("/api/library");
+      const endpoint = isPrivateSpaceActive ? "/api/private-space/library" : "/api/library";
+      const res = await fetch(endpoint);
+      if (res.status === 403 && isPrivateSpaceActive) {
+        isPrivateSpaceActive = false;
+        privateSpaceUnlocked = false;
+        libraryDataCache = [];
+        libraryFoldersCache = [];
+        document.getElementById("series-modal")?.classList.add("hidden");
+        document.getElementById("folder-modal")?.classList.add("hidden");
+        activeOpenedFolderId = null;
+        updatePrivateSpaceToolbar();
+        showToast("Private Space session locked. Please unlock again.", "info");
+        await loadLibrary();
+        return;
+      }
       const data = await res.json();
 
       if (data.success) {
         libraryDataCache = data.series || [];
         libraryFoldersCache = data.folders || [];
 
-        const totalCount = libraryDataCache.length;
-        const countTxt = String(totalCount);
-        const lCount = document.getElementById("library-count");
-        if (lCount) lCount.textContent = countTxt;
-        const dCount = document.getElementById("drawer-library-count");
-        if (dCount) dCount.textContent = countTxt;
+        if (!isPrivateSpaceActive) {
+          const totalCount = libraryDataCache.length;
+          const countTxt = String(totalCount);
+          const lCount = document.getElementById("library-count");
+          if (lCount) lCount.textContent = countTxt;
+          const dCount = document.getElementById("drawer-library-count");
+          if (dCount) dCount.textContent = countTxt;
+        }
 
         renderLibraryGrid(currentSearchQuery);
       } else {
@@ -1704,7 +1891,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   folderBtnDissolve?.addEventListener("click", async () => {
     if (!activeOpenedFolderId) return;
-    if (!confirm("Unbundle this group? All series will return to your main library.")) return;
+    const scopeLabel = isPrivateSpaceActive ? "Private Space" : "your main library";
+    if (!confirm(`Unbundle this group? All series will return to ${scopeLabel}.`)) return;
     try {
       const res = await fetch(`/api/library/folders/${activeOpenedFolderId}`, {
         method: "DELETE"
@@ -1739,7 +1927,10 @@ document.addEventListener("DOMContentLoaded", () => {
   btnConfirmCreateGroup?.addEventListener("click", async () => {
     const name = (createGroupNameInput.value || "").trim() || "New Group";
     const note = (createGroupNoteInput ? createGroupNoteInput.value : "").trim();
-    if (!pendingGroupCreation.sourceId || !pendingGroupCreation.targetId) {
+    const seriesIds = (pendingGroupCreation.sourceId && pendingGroupCreation.targetId)
+      ? [pendingGroupCreation.targetId, pendingGroupCreation.sourceId]
+      : [];
+    if (!pendingGroupCreation.empty && seriesIds.length === 0) {
       closeCreateGroupModal();
       return;
     }
@@ -1751,7 +1942,8 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({
           name: name,
           description: note,
-          series_ids: [pendingGroupCreation.targetId, pendingGroupCreation.sourceId]
+          series_ids: seriesIds,
+          is_private: isPrivateSpaceActive
         })
       });
       const data = await res.json();
@@ -1766,6 +1958,159 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (e) {
       showToast("Error creating group: " + e.message, "error");
     }
+  });
+
+  // Private Space UI & Auth Modal Event Bindings
+  document.getElementById("btn-private-space")?.addEventListener("click", enterPrivateSpace);
+  document.getElementById("drawer-private-space")?.addEventListener("click", () => {
+    document.getElementById("mobile-drawer")?.classList.add("hidden");
+    enterPrivateSpace();
+  });
+  document.getElementById("btn-private-lock")?.addEventListener("click", lockPrivateSpace);
+  document.getElementById("btn-private-back")?.addEventListener("click", async () => {
+    isPrivateSpaceActive = false;
+    updatePrivateSpaceToolbar();
+    await loadLibrary();
+  });
+  document.getElementById("btn-private-new-group")?.addEventListener("click", () => {
+    pendingGroupCreation = { empty: true };
+    const modal = document.getElementById("create-group-modal");
+    const input = document.getElementById("create-group-name-input");
+    const noteInput = document.getElementById("create-group-note-input");
+    if (!modal || !input) return;
+    input.value = "Private Group";
+    if (noteInput) noteInput.value = "";
+    modal.classList.remove("hidden");
+    input.focus();
+    input.select();
+  });
+
+  document.getElementById("folder-btn-private")?.addEventListener("click", async () => {
+    if (!activeOpenedFolderId) return;
+    const isCurrentlyPrivate = document.getElementById("folder-btn-private")?.dataset.isPrivate === "1";
+    const targetFolderId = activeOpenedFolderId;
+    await ensurePrivateUnlocked(async () => {
+      const method = isCurrentlyPrivate ? "DELETE" : "POST";
+      const res = await fetch(`/api/private-space/folders/${targetFolderId}`, { method });
+      const data = await res.json();
+      if (data.success) {
+        showToast(isCurrentlyPrivate ? "Group moved to Main Library" : "Group moved to Private Space", "success");
+        folderModal?.classList.add("hidden");
+        activeOpenedFolderId = null;
+        await loadLibrary();
+      } else {
+        showToast("Failed: " + (data.error || "Unknown error"), "error");
+      }
+    });
+  });
+
+  const privateAuthModal = document.getElementById("private-auth-modal");
+  function closePrivateAuthModal() {
+    privateAuthModal?.classList.add("hidden");
+    pendingPrivateAuthAction = null;
+  }
+  document.getElementById("private-auth-close")?.addEventListener("click", closePrivateAuthModal);
+  document.getElementById("private-auth-cancel")?.addEventListener("click", closePrivateAuthModal);
+  document.getElementById("private-auth-forgot-btn")?.addEventListener("click", () => {
+    openPrivateAuthModal("wipe_reset", pendingPrivateAuthAction);
+  });
+  document.getElementById("private-auth-change-link")?.addEventListener("click", () => {
+    openPrivateAuthModal("change", pendingPrivateAuthAction);
+  });
+
+  ["private-auth-current", "private-auth-password", "private-auth-confirm"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D+/g, "");
+    });
+  });
+
+  document.getElementById("private-auth-submit")?.addEventListener("click", async () => {
+    const curPw = (document.getElementById("private-auth-current")?.value || "").trim();
+    const pw = (document.getElementById("private-auth-password")?.value || "").trim();
+    const conf = (document.getElementById("private-auth-confirm")?.value || "").trim();
+    const wipeConfirmed = !!document.getElementById("private-auth-wipe-confirm")?.checked;
+    const errEl = document.getElementById("private-auth-error");
+
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+    };
+
+    if (privateAuthMode === "setup" || privateAuthMode === "change") {
+      if (!/^\d+$/.test(pw)) return showErr("PIN must contain numbers only (0-9).");
+      if (pw.length < 4) return showErr("PIN must be at least 4 digits.");
+      if (pw !== conf) return showErr("PINs do not match.");
+    } else if (privateAuthMode === "wipe_reset") {
+      if (!wipeConfirmed) return showErr("Please check the confirmation box to delete vault contents.");
+      if (pw) {
+        if (!/^\d+$/.test(pw)) return showErr("New PIN must contain numbers only (0-9).");
+        if (pw.length < 4) return showErr("New PIN must be at least 4 digits.");
+        if (pw !== conf) return showErr("PINs do not match.");
+      }
+    } else if (!pw) {
+      return showErr("Please enter your numeric PIN.");
+    }
+
+    try {
+      let url = "/api/private-space/unlock";
+      let body = { password: pw };
+      if (privateAuthMode === "setup") url = "/api/private-space/setup";
+      else if (privateAuthMode === "change") {
+        url = "/api/private-space/change-password";
+        body = { current_password: curPw, new_password: pw };
+      } else if (privateAuthMode === "wipe_reset") {
+        url = "/api/private-space/reset-wipe";
+        body = { confirm: true, new_password: pw || null };
+      } else if (privateAuthMode === "disable") {
+        url = "/api/private-space/disable";
+      }
+
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!data.success) {
+        return showErr(data.error || "Authentication failed.");
+      }
+
+      const modeUsed = privateAuthMode;
+      const cb = pendingPrivateAuthAction;
+      closePrivateAuthModal();
+      await refreshPrivateSpaceStatus();
+      if (modeUsed === "setup") showToast("Private Space PIN set!", "success");
+      else if (modeUsed === "change") showToast("Private Space PIN updated!", "success");
+      else if (modeUsed === "wipe_reset") {
+        isPrivateSpaceActive = !!data.unlocked;
+        libraryDataCache = [];
+        libraryFoldersCache = [];
+        updatePrivateSpaceToolbar();
+        showToast(data.message || "Vault wiped and PIN reset.", "success");
+        await loadLibrary();
+      } else if (modeUsed === "disable") {
+        isPrivateSpaceActive = false;
+        updatePrivateSpaceToolbar();
+        showToast("Private Space disabled and items restored to Main Library", "success");
+        await loadLibrary();
+      }
+      if (cb && modeUsed !== "wipe_reset" && modeUsed !== "disable") await cb();
+      if (document.getElementById("tab-settings")?.classList.contains("active")) {
+        loadSettings();
+      }
+    } catch (e) {
+      showErr("Network error: " + e.message);
+    }
+  });
+  document.getElementById("private-auth-password")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("private-auth-submit")?.click();
+    else if (e.key === "Escape") closePrivateAuthModal();
+  });
+  document.getElementById("private-auth-confirm")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("private-auth-submit")?.click();
+    else if (e.key === "Escape") closePrivateAuthModal();
   });
 
   createGroupNameInput?.addEventListener("keydown", (e) => {
@@ -1963,6 +2308,30 @@ document.addEventListener("DOMContentLoaded", () => {
           modalBtnGroup.onclick = (e) => {
             e.stopPropagation();
             showSeriesGroupPicker(seriesId, matchedInCache?.folder_id);
+          };
+        }
+
+        const modalBtnPrivate = document.getElementById("modal-btn-private");
+        const modalPrivateLabel = document.getElementById("modal-private-label");
+        const isSeriesPriv = !!s.is_private;
+        if (modalPrivateLabel) {
+          modalPrivateLabel.textContent = isSeriesPriv ? "Move to Library" : "Move to Private";
+        }
+        if (modalBtnPrivate) {
+          modalBtnPrivate.onclick = async (e) => {
+            e.stopPropagation();
+            await ensurePrivateUnlocked(async () => {
+              const method = isSeriesPriv ? "DELETE" : "POST";
+              const r = await fetch(`/api/private-space/series/${seriesId}`, { method });
+              const d = await r.json();
+              if (d.success) {
+                showToast(isSeriesPriv ? "Moved to Main Library" : "Moved to Private Space", "success");
+                document.getElementById("series-modal")?.classList.add("hidden");
+                await loadLibrary();
+              } else {
+                showToast("Failed: " + (d.error || "Unknown error"), "error");
+              }
+            });
           };
         }
 
@@ -2759,6 +3128,27 @@ document.addEventListener("DOMContentLoaded", () => {
         if (s.mal_token) document.getElementById("setting-mal-token").value = s.mal_token;
         if (s.flaresolverr_url) document.getElementById("setting-flaresolverr-url").value = s.flaresolverr_url;
         if (s.ai_upscaler_url) document.getElementById("setting-upscaler-url").value = s.ai_upscaler_url;
+        const privAutoLock = document.getElementById("setting-private-auto-lock");
+        if (privAutoLock && s.private_space_auto_lock_minutes !== undefined) {
+          privAutoLock.value = s.private_space_auto_lock_minutes;
+        }
+        const privAutoUpd = document.getElementById("setting-private-auto-update");
+        if (privAutoUpd && s.private_space_auto_update !== undefined) {
+          privAutoUpd.value = s.private_space_auto_update;
+        }
+      }
+      const pStatus = await refreshPrivateSpaceStatus();
+      const badge = document.getElementById("private-settings-status-badge");
+      const btnManage = document.getElementById("btn-private-manage-password");
+      const btnDisable = document.getElementById("btn-private-disable");
+      if (badge) {
+        badge.textContent = pStatus.configured ? (pStatus.unlocked ? "🔓 Unlocked" : "🔒 Locked") : "⚪ Not Set Up";
+      }
+      if (btnManage) {
+        btnManage.textContent = pStatus.configured ? "🔑 Change Password" : "🔑 Set Password";
+      }
+      if (btnDisable) {
+        btnDisable.classList.toggle("hidden", !pStatus.configured);
       }
       loadPromoSignatures();
       loadBackupEstimate();
@@ -2891,7 +3281,9 @@ document.addEventListener("DOMContentLoaded", () => {
         mal_enabled: document.getElementById("setting-mal-enabled").value,
         mal_token: document.getElementById("setting-mal-token").value.trim(),
         flaresolverr_url: document.getElementById("setting-flaresolverr-url") ? document.getElementById("setting-flaresolverr-url").value.trim() : "",
-        ai_upscaler_url: document.getElementById("setting-upscaler-url") ? document.getElementById("setting-upscaler-url").value.trim() : ""
+        ai_upscaler_url: document.getElementById("setting-upscaler-url") ? document.getElementById("setting-upscaler-url").value.trim() : "",
+        private_space_auto_lock_minutes: document.getElementById("setting-private-auto-lock") ? document.getElementById("setting-private-auto-lock").value : "15",
+        private_space_auto_update: document.getElementById("setting-private-auto-update") ? document.getElementById("setting-private-auto-update").value : "false"
       };
 
       btnSaveSettings.textContent = "Saving...";
@@ -2919,6 +3311,15 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   }
+
+  document.getElementById("btn-private-manage-password")?.addEventListener("click", async () => {
+    const status = await refreshPrivateSpaceStatus();
+    openPrivateAuthModal(status.configured ? "change" : "setup");
+  });
+
+  document.getElementById("btn-private-disable")?.addEventListener("click", () => {
+    openPrivateAuthModal("disable");
+  });
 
   const btnTestDiscord = document.getElementById("btn-test-discord");
   if (btnTestDiscord) {
