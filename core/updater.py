@@ -341,7 +341,8 @@ async def run_library_update(
     Automatically excludes static manga archives, one-shots, completed series, and manually disabled titles.
     Runs checks concurrently with a bounded semaphore to maximize speed.
     """
-    series_list = get_all_series()
+    include_private = get_setting("private_space_auto_update", "false") == "true"
+    series_list = get_all_series(private_only=None if include_private else False)
     fmt = get_setting("preferred_format", "pdf")
 
     # 1. Filter out static manga sites and completed series

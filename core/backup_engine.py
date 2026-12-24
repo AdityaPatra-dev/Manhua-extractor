@@ -71,7 +71,7 @@ def estimate_backup_batches(
     Scans the local database and filesystem, bin-packing all downloaded chapters
     into self-contained batches of approximately target_batch_bytes (default 1.45 GB).
     """
-    all_series = get_all_series(db_path=db_path)
+    all_series = get_all_series(db_path=db_path, private_only=None)
     total_chapters_count = 0
     total_size_bytes = 0
 
@@ -212,11 +212,11 @@ def create_backup_batch_file(
     if batch_items and batch_items[0].get("_db_path"):
         effective_db = batch_items[0]["_db_path"]
 
-    all_series_db = get_all_series(db_path=effective_db)
+    all_series_db = get_all_series(db_path=effective_db, private_only=None)
     series_db_map = {s["id"]: s for s in all_series_db}
 
     # Fetch all folders and map which series belongs to which folder
-    all_folders_db = get_all_folders_with_items(db_path=effective_db)
+    all_folders_db = get_all_folders_with_items(db_path=effective_db, private_only=None)
     series_to_folder_map: Dict[int, Dict[str, Any]] = {}
     manifest_folders: List[Dict[str, Any]] = []
 
@@ -237,6 +237,7 @@ def create_backup_batch_file(
             "description": f.get("description", ""),
             "color": f.get("color", "#4f46e5"),
             "sort_order": f.get("sort_order", 0),
+            "is_private": bool(f.get("is_private", False)),
             "series_slugs": f_member_slugs,
             "series_titles": f_member_titles
         })
@@ -266,6 +267,7 @@ def create_backup_batch_file(
                 "cover_path_local": s.get("cover_path"),
                 "cover_relative_path": f"files/{safe_s_title}/cover.jpg" if (s.get("cover_path") and os.path.exists(s.get("cover_path"))) else None,
                 "folder_name": folder_info["name"] if folder_info else None,
+                "is_private": bool(s.get("is_private", False)),
                 "sources": get_series_sources(s_id, db_path=effective_db),
                 "chapters": []
             }
@@ -291,6 +293,7 @@ def create_backup_batch_file(
                 "cover_path_local": it.get("series_cover_path"),
                 "cover_relative_path": f"files/{safe_s_title}/cover.jpg" if (it.get("series_cover_path") and os.path.exists(it.get("series_cover_path"))) else None,
                 "folder_name": folder_info["name"] if folder_info else None,
+                "is_private": bool(s_db.get("is_private", False)),
                 "sources": get_series_sources(s_id, db_path=effective_db),
                 "chapters": []
             }
@@ -528,6 +531,13 @@ def restore_backup_archive(
             created_series_map[s_title.strip().lower()] = series_id
             synced_series_count += 1
 
+            if s.get("is_private"):
+                try:
+                    from database.db import set_series_private
+                    set_series_private(series_id, True, db_path=db_path)
+                except Exception:
+                    pass
+
             # Backfill rich metadata if present in backup and missing in local db
             if s.get("synopsis") or s.get("alt_titles") or s.get("artist"):
                 try:
@@ -652,7 +662,19 @@ def restore_backup_archive(
                     if f_desc and not existing.get("description"):
                         update_folder_metadata(folder_id, name=f_name, description=f_desc, color=f_color or existing.get("color"), db_path=db_path)
                 else:
-                    folder_id = create_folder(name=f_name, description=f_desc, color=f_color, db_path=db_path)
+                    folder_id = create_folder(
+                        name=f_name,
+                        description=f_desc,
+                        color=f_color,
+                        is_private=1 if f_data.get("is_private") else 0,
+                        db_path=db_path,
+                    )
+                if f_data.get("is_private"):
+                    try:
+                        from database.db import set_folder_private
+                        set_folder_private(folder_id, True, db_path=db_path)
+                    except Exception:
+                        pass
                 folders_synced += 1
 
                 # Gather all member series IDs
