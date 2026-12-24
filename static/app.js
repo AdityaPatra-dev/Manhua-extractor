@@ -32,6 +32,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function switchTab(targetId) {
     triggerHaptic([12]);
+    if (targetId !== "tab-library" && typeof isPrivateSpaceActive !== "undefined" && isPrivateSpaceActive) {
+      isPrivateSpaceActive = false;
+      privateSpaceUnlocked = false;
+      libraryDataCache = [];
+      libraryFoldersCache = [];
+      fetch("/api/private-space/lock", { method: "POST" }).catch(() => {});
+    }
     navTabs.forEach((t) => {
       if (t.getAttribute("data-tab") === targetId) {
         t.classList.add("active");
@@ -61,8 +68,16 @@ document.addEventListener("DOMContentLoaded", () => {
   navTabs.forEach((tab) => {
     tab.addEventListener("click", () => {
       const targetId = tab.getAttribute("data-tab");
+      if (targetId === "tab-private") {
+        enterPrivateSpace();
+        return;
+      }
       if (targetId === "tab-library" && typeof isPrivateSpaceActive !== "undefined" && isPrivateSpaceActive) {
         isPrivateSpaceActive = false;
+        privateSpaceUnlocked = false;
+        libraryDataCache = [];
+        libraryFoldersCache = [];
+        fetch("/api/private-space/lock", { method: "POST" }).catch(() => {});
       }
       switchTab(targetId);
     });
@@ -1656,23 +1671,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function updatePrivateSpaceToolbar() {
     const titleEl = document.getElementById("library-view-title");
-    const btnOpen = document.getElementById("btn-private-space");
     const btnNewGroup = document.getElementById("btn-private-new-group");
     const btnLock = document.getElementById("btn-private-lock");
     const btnBack = document.getElementById("btn-private-back");
+    const navPriv = document.getElementById("nav-tab-private");
+    const navLib = document.querySelector('.nav-tab[data-tab="tab-library"]');
 
     if (isPrivateSpaceActive) {
       if (titleEl) titleEl.textContent = "🔒 Private Space";
-      btnOpen?.classList.add("hidden");
       btnNewGroup?.classList.remove("hidden");
       btnLock?.classList.remove("hidden");
       btnBack?.classList.remove("hidden");
+      if (navPriv && navLib) {
+        navLib.classList.remove("active");
+        navPriv.classList.add("active");
+      }
     } else {
       if (titleEl) titleEl.textContent = "Your Saved Library";
-      btnOpen?.classList.remove("hidden");
       btnNewGroup?.classList.add("hidden");
       btnLock?.classList.add("hidden");
       btnBack?.classList.add("hidden");
+      navPriv?.classList.remove("active");
+      if (navLib && document.getElementById("tab-library")?.classList.contains("active")) {
+        navLib.classList.add("active");
+      }
     }
   }
 
@@ -1781,11 +1803,17 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function enterPrivateSpace() {
-    await ensurePrivateUnlocked(async () => {
+    const status = await refreshPrivateSpaceStatus();
+    const onUnlocked = async () => {
       isPrivateSpaceActive = true;
-      updatePrivateSpaceToolbar();
       switchTab("tab-library");
-    });
+      updatePrivateSpaceToolbar();
+    };
+    if (!status.configured) {
+      openPrivateAuthModal("setup", onUnlocked);
+    } else {
+      openPrivateAuthModal("unlock", onUnlocked);
+    }
   }
 
   async function lockPrivateSpace() {
@@ -1961,17 +1989,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Private Space UI & Auth Modal Event Bindings
-  document.getElementById("btn-private-space")?.addEventListener("click", enterPrivateSpace);
   document.getElementById("drawer-private-space")?.addEventListener("click", () => {
-    document.getElementById("mobile-drawer")?.classList.add("hidden");
+    closeDrawer();
     enterPrivateSpace();
   });
   document.getElementById("btn-private-lock")?.addEventListener("click", lockPrivateSpace);
-  document.getElementById("btn-private-back")?.addEventListener("click", async () => {
-    isPrivateSpaceActive = false;
-    updatePrivateSpaceToolbar();
-    await loadLibrary();
-  });
+  document.getElementById("btn-private-back")?.addEventListener("click", lockPrivateSpace);
   document.getElementById("btn-private-new-group")?.addEventListener("click", () => {
     pendingGroupCreation = { empty: true };
     const modal = document.getElementById("create-group-modal");
@@ -3909,6 +3932,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const tab = item.getAttribute("data-tab");
       const mode = item.getAttribute("data-mode");
       if (tab) {
+        if (tab === "tab-library" && typeof isPrivateSpaceActive !== "undefined" && isPrivateSpaceActive) {
+          isPrivateSpaceActive = false;
+          privateSpaceUnlocked = false;
+          libraryDataCache = [];
+          libraryFoldersCache = [];
+          fetch("/api/private-space/lock", { method: "POST" }).catch(() => {});
+        }
         switchTab(tab);
         drawerItems.forEach(i => i.classList.remove("active"));
         item.classList.add("active");

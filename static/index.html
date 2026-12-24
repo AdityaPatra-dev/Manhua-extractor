@@ -27,6 +27,7 @@
       <nav class="nav-tabs desktop-only-nav">
         <button class="nav-tab active" data-tab="tab-download">🔍 Discover</button>
         <button class="nav-tab" data-tab="tab-library">📚 Library <span id="library-count" class="tab-badge">0</span></button>
+        <button class="nav-tab" id="nav-tab-private" data-tab="tab-private">🔒 Private</button>
         <button class="nav-tab" data-tab="tab-queue" id="nav-tab-queue">📥 Queue <span id="queue-badge-count" class="tab-badge hidden">0</span></button>
         <button class="nav-tab" data-tab="tab-lab">🧪 Lab</button>
         <button class="nav-tab" data-tab="tab-settings">⚙️ Settings</button>
@@ -395,7 +396,6 @@
         <h2 id="library-view-title">Your Saved Library</h2>
         <div class="library-header-actions" style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
           <input type="text" id="library-search" placeholder="Search series..." class="search-input">
-          <button id="btn-private-space" class="btn btn-secondary" title="Open password-protected Private Space">🔒 Private Space</button>
           <button id="btn-private-new-group" class="btn btn-secondary hidden" title="Create a new group inside Private Space">📁+ New Group</button>
           <button id="btn-private-lock" class="btn btn-secondary hidden" title="Lock Private Space and return to Library">🔐 Lock</button>
           <button id="btn-private-back" class="btn btn-secondary hidden" title="Return to Main Library">← Main Library</button>
@@ -773,19 +773,19 @@
   <!-- Android-Style Folder / Group Sheet Modal -->
   <div id="folder-modal" class="modal-backdrop hidden">
     <div class="modal-card folder-modal-card">
-      <div class="modal-header folder-modal-header">
-        <div class="folder-header-title-wrap" style="flex: 1; min-width: 0;">
-          <div style="display: flex; align-items: center; gap: 8px;">
+      <div class="modal-header folder-modal-header" style="flex-direction: column; align-items: stretch; gap: 10px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;">
+          <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;">
             <span class="folder-icon-large">📁</span>
             <input type="text" id="folder-modal-title" class="folder-title-input" value="Group Name" placeholder="Group Name" title="Tap to rename group">
             <span id="folder-modal-count" class="folder-item-pill">0 Items</span>
           </div>
-          <input type="text" id="folder-modal-note" class="folder-note-input" placeholder="Add a note or description for this group..." style="width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 0.85rem; padding: 6px 10px; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border); border-radius: 6px; color: var(--text-main);">
+          <button id="folder-modal-close" class="btn-close" style="flex-shrink: 0;">&times;</button>
         </div>
-        <div class="folder-header-actions">
-          <button id="folder-btn-private" class="btn btn-secondary btn-sm" title="Move group to or from Private Space">🔒 Private</button>
+        <input type="text" id="folder-modal-note" class="folder-note-input" placeholder="Add a note or description for this group..." style="width: 100%; box-sizing: border-box; font-size: 0.85rem; padding: 6px 10px; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border); border-radius: 6px; color: var(--text-main);">
+        <div class="folder-header-actions" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
+          <button id="folder-btn-private" class="btn btn-secondary btn-sm" title="Move group to or from Private Space">🔒 Move to Private</button>
           <button id="folder-btn-dissolve" class="btn btn-secondary btn-sm" title="Dissolve folder (returns all series to library without deleting files)">Unbundle</button>
-          <button id="folder-modal-close" class="btn-close">&times;</button>
         </div>
       </div>
       <div class="modal-body folder-modal-body">
